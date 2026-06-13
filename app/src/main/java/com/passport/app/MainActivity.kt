@@ -34,6 +34,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.passport.app.auth.AndroidKeystoreTokenStore
 import com.passport.app.auth.GitHubDeviceAuth
+import com.passport.app.git.AndroidRestGateway
+import com.passport.app.git.GitHubRestClient
+import com.passport.core.model.TaskIntent
+import com.passport.core.service.PassportService
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -74,6 +80,8 @@ fun AppScreen() {
     var status by remember { mutableStateOf("") }
     var userCodeInfo by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var pushStatus by remember { mutableStateOf("") }
+    var pushing by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -182,6 +190,66 @@ fun AppScreen() {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Cerrar sesión (borrar token)") }
         }
+
+        Button(
+            enabled = tokenPresent && repo.isNotBlank() && !pushing,
+            onClick = {
+                pushing = true
+                pushStatus = "Probando conexión…"
+                scope.launch {
+                    pushStatus = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val token = tokenStore.load() ?: error("No hay token; inicia sesión.")
+                            val parts = repo.trim().split("/").map { it.trim() }
+                            require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                                "El repo debe ser owner/repo"
+                            }
+                            GitHubRestClient(token, parts[0], parts[1]).probe()
+                        }.fold({ "🔎 $it" }, { "❌ " + it.message })
+                    }
+                    pushing = false
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Probar conexión") }
+
+        Button(
+            enabled = tokenPresent && repo.isNotBlank() && !pushing,
+            onClick = {
+                pushing = true
+                pushStatus = "Creando tarea y subiendo al repo…"
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val token = tokenStore.load() ?: error("No hay token; inicia sesión.")
+                            val parts = repo.trim().split("/").map { it.trim() }
+                            require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                                "El repo debe ser owner/repo"
+                            }
+                            val worktree = context.filesDir.toPath().resolve("worktree")
+                            val gateway = AndroidRestGateway(
+                                token, parts[0], parts[1], branch.ifBlank { "main" }, worktree
+                            )
+                            val service = PassportService(gateway, ZoneId.systemDefault())
+                            val intent = TaskIntent(
+                                "Probar push desde Android",
+                                "Pruebas",
+                                LocalDateTime.now().plusDays(1),
+                                0.95
+                            )
+                            service.apply(intent)
+                        }
+                    }
+                    pushStatus = result.fold(
+                        onSuccess = { "✅ Subido al repo: $it" },
+                        onFailure = { "❌ " + it.message }
+                    )
+                    pushing = false
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Crear tarea de prueba y subir (push)") }
+        if (pushStatus.isNotBlank()) Text(pushStatus, style = MaterialTheme.typography.bodyMedium)
 
         userCodeInfo?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)

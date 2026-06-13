@@ -92,9 +92,14 @@ Sub-roadmap (cada incremento, verificable en el móvil):
     (AES/GCM) + pantalla de login. El *polling* del token es **resiliente** a cortes de red
     transitorios (la app en 2º plano durante el navegador, o VPN intermitente) — reintenta en vez de
     abortar. El token nunca se loguea.
-  - **6.1b** (pendiente): `AndroidRestGateway` (Git Data API) sobre workTree en `filesDir`; un Intent
-    hardcodeado hace commit+push **a un repo de pruebas** (no al PASS real hasta validar).
-  - Modo contingencia (token/OAuth/red).
+  - **6.1b ✅ hecho, verificado on-device**: `AndroidRestGateway` (Git Data API:
+    `blob→tree→commit→ref`) implementa `GitGateway` sobre un workTree en `filesDir`; `update()`
+    materializa el árbol remoto y `commitAllAndPush()` sube un commit **atómico** (con reintento si
+    la rama avanzó). Un Intent hardcodeado hizo commit+push real (tarea + asignatura + manifest) a un
+    **repo de pruebas privado**. `RepoWriter`/`SubjectResolver`/writers del core **sin tocar**.
+  - Modo contingencia (token/OAuth/red): token solo en Keystore, nunca en logs/repo; scope `repo`
+    (amplio) — para producción, fine-grained PAT/scope mínimo. Botón "Probar conexión" (GET) de
+    diagnóstico.
 - **6.2 — LLM on-device**: `MediaPipeIntentExtractor` (refactor de la lógica prompt/parse a core) +
   provisión del modelo Gemma; texto → intención on-device → confirmar → push.
 - **6.3 — UI/orquestación**: portar el flujo de `TelegramFrontend` a `ViewModel` + pantallas Compose.
