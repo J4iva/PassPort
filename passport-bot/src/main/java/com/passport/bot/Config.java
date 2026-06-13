@@ -72,7 +72,9 @@ public final class Config {
         String userName = optional(env, "GIT_AUTHOR_NAME", "PassPort");
         String userEmail = optional(env, "GIT_AUTHOR_EMAIL", "passport@local");
         Path work = Path.of(optional(env, "WORK_DIR", "sync-repo"));
-        String ollamaUrl = optional(env, "OLLAMA_URL", "http://localhost:11434");
+        // 127.0.0.1 en vez de localhost: evita que Java intente IPv6 (::1) y falle,
+        // ya que Ollama escucha por defecto solo en 127.0.0.1.
+        String ollamaUrl = optional(env, "OLLAMA_URL", "http://127.0.0.1:11434");
         String ollamaModel = optional(env, "OLLAMA_MODEL", "gemma2:2b");
         ZoneId zone = ZoneId.of(optional(env, "USER_TIMEZONE", "Europe/Madrid"));
         double threshold = Double.parseDouble(optional(env, "CONFIDENCE_THRESHOLD", "0.6"));
