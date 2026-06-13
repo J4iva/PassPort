@@ -25,6 +25,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Extrae la intención con un LLM pequeño (Gemma) servido por Ollama en local.
@@ -81,28 +83,40 @@ public final class OllamaIntentExtractor implements IntentExtractor {
                 - "note": CONTENIDO para recordar o estudiar. En notas, elige el modo:
                     · mode="dictado": el usuario APORTA el contenido; tú solo lo limpias/organizas.
                     · mode="elaborar": el usuario PIDE que TÚ redactes/expliques el tema ("hazme
-                      apuntes de…", "explícame X"); redacta los apuntes y lista dudas a verificar.
+                      apuntes de…", "explícame X").
 
-                Usa EXACTAMENTE las claves del esquema del tipo elegido:
+                Rellena cada campo con el valor REAL extraído del mensaje (no copies estas
+                descripciones). Usa EXACTAMENTE las claves del esquema del tipo elegido:
                 task:    {"type":"task","title":"...","subject":"... o null","due":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","confidence":0-1}
                 event:   {"type":"event","title":"...","subject":"... o null","start":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","end":"YYYY-MM-DDTHH:MM o null","confidence":0-1}
                 session: {"type":"session","subject":"... o null","topic":"... o null","start":"YYYY-MM-DDTHH:MM","planned_min":entero o null,"confidence":0-1}
-                note:    {"type":"note","mode":"dictado|elaborar","topic":"...","subject":"... o null","body":"apuntes en Markdown","doubts":"(solo elaborar) puntos a verificar, o null","confidence":0-1}
+                note:    {"type":"note","mode":"dictado|elaborar","topic":"tema corto","subject":"... o null","confidence":0-1}
 
                 Mensaje del usuario:
                 %s
                 """.formatted(today, weekday, zone, userText.strip());
     }
 
+    /** Llamada de extracción: salida JSON, temperatura baja (estable). */
     private String callOllama(String prompt) throws IntentException {
+        return callOllama(prompt, true, 0.1);
+    }
+
+    /** Llamada de generación: texto libre (sin JSON), algo más de temperatura. */
+    private String callOllamaText(String prompt) throws IntentException {
+        return callOllama(prompt, false, 0.3);
+    }
+
+    private String callOllama(String prompt, boolean asJson, double temperature) throws IntentException {
         JsonObject body = new JsonObject();
         body.addProperty("model", model);
         body.addProperty("prompt", prompt);
         body.addProperty("stream", false);
-        body.addProperty("format", "json");
-        // Temperatura baja = salida más estable para extracción.
+        if (asJson) {
+            body.addProperty("format", "json");
+        }
         JsonObject options = new JsonObject();
-        options.addProperty("temperature", 0.1);
+        options.addProperty("temperature", temperature);
         body.add("options", options);
 
         HttpRequest req = HttpRequest.newBuilder(URI.create(ollamaUrl + "/api/generate"))
@@ -142,7 +156,7 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         }
         return switch (type.toLowerCase(Locale.ROOT)) {
             case "task" -> toTask(o, userText);
-            case "note" -> toNote(o);
+            case "note" -> toNote(o, userText);
             case "event" -> toEvent(o, userText);
             case "session" -> toSession(o, userText);
             default -> throw new IntentException("No pude clasificar el mensaje (tipo desconocido: " + type + ")");
@@ -165,17 +179,74 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         return new TaskIntent(title.strip(), optString(o, "subject"), due, confidence(o));
     }
 
-    private NoteIntent toNote(JsonObject o) throws IntentException {
+    /**
+     * Una nota se construye en DOS pasos: la 1ª llamada (JSON) ya clasificó tema/asignatura/
+     * modo; aquí una 2ª llamada genera el CUERPO como texto plano (un LLM redacta mejor texto
+     * libre que metiendo Markdown largo dentro de un campo JSON, donde un modelo pequeño copia
+     * la descripción o rompe el escape).
+     */
+    private NoteIntent toNote(JsonObject o, String userText) throws IntentException {
         String topic = optString(o, "topic");
         if (topic == null || topic.isBlank()) {
             throw new IntentException("No se identificó el tema de la nota");
         }
-        String body = optString(o, "body");
-        if (body == null || body.isBlank()) {
-            throw new IntentException("No se identificó el contenido de la nota");
+        String subject = optString(o, "subject");
+        NoteMode mode = parseMode(optString(o, "mode"));
+
+        String body;
+        String doubts = null;
+        if (mode == NoteMode.ELABORATED) {
+            String[] parts = splitDoubts(callOllamaText(elaboratePrompt(topic.strip(), subject)));
+            body = parts[0];
+            doubts = parts[1];
+        } else {
+            body = callOllamaText(dictatedPrompt(userText)).strip();
         }
-        return new NoteIntent(topic.strip(), optString(o, "subject"), body.strip(),
-                parseMode(optString(o, "mode")), optString(o, "doubts"), confidence(o));
+        if (body == null || body.isBlank()) {
+            throw new IntentException("No pude generar el contenido de la nota; prueba a reformular");
+        }
+        return new NoteIntent(topic.strip(), subject, body, mode, doubts, confidence(o));
+    }
+
+    private static String dictatedPrompt(String userText) {
+        return """
+                Reorganiza y limpia estos apuntes en Markdown claro y conciso, en español. NO
+                inventes ni añadas información que no esté; NO quites información. No pongas un
+                título de nivel 1 ni un encabezado "Apuntes"; empieza por el contenido. Devuelve
+                SOLO los apuntes.
+
+                Apuntes:
+                %s
+                """.formatted(userText.strip());
+    }
+
+    private static String elaboratePrompt(String topic, String subject) {
+        String ctx = (subject != null && !subject.isBlank()) ? topic + " (asignatura: " + subject + ")" : topic;
+        return """
+                Redacta unos apuntes de estudio claros y concisos en Markdown, en español, sobre:
+                "%s". Usa listas y, si ayuda, una tabla breve. No pongas un título de nivel 1 ni
+                un encabezado "Apuntes"; empieza por el contenido.
+
+                Al final, añade una línea que empiece EXACTAMENTE por "DUDAS:" y enumera 1-3 cosas
+                que el estudiante debería verificar o que podrían no ser exactas. Devuelve SOLO eso,
+                sin preámbulos.
+                """.formatted(ctx);
+    }
+
+    /** Separa el cuerpo de los apuntes de la sección de dudas ("DUDAS:" / "**Dudas:**"…). */
+    private static String[] splitDoubts(String generated) {
+        String text = generated == null ? "" : generated.strip();
+        Matcher m = Pattern.compile("(?im)^[ \\t#*_>\\-]*dudas\\s*:?\\s*(.*)$").matcher(text);
+        if (m.find()) {
+            String body = text.substring(0, m.start()).strip();
+            // Resto de la línea "DUDAS:" tras quitar énfasis Markdown sobrante (p. ej. "**").
+            String inline = (m.group(1) == null ? "" : m.group(1))
+                    .replaceAll("^[*_#\\s]+", "").replaceAll("[*_#\\s]+$", "");
+            String after = text.substring(m.end()).strip();
+            String doubts = (inline + "\n" + after).strip();
+            return new String[]{body, doubts.isBlank() ? null : doubts};
+        }
+        return new String[]{text, null};
     }
 
     private EventIntent toEvent(JsonObject o, String userText) throws IntentException {
