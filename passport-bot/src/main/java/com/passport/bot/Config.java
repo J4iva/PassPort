@@ -16,6 +16,9 @@ public final class Config {
     public final String botToken;
     public final Set<Long> allowedChatIds;
     public final String syncRepoUrl;
+    /** client_id de la OAuth App de GitHub para el Device Flow (público, no es secreto). */
+    public final String githubClientId;
+    /** PAT opcional: si está, se usa y se salta el Device Flow (escape hatch para power users). */
     public final String githubPat;
     public final String gitUserName;
     public final String gitUserEmail;
@@ -25,12 +28,13 @@ public final class Config {
     public final ZoneId userZone;
     public final double confidenceThreshold;
 
-    private Config(String botToken, Set<Long> allowedChatIds, String syncRepoUrl, String githubPat,
-                   String gitUserName, String gitUserEmail, Path workDir, String ollamaUrl,
+    private Config(String botToken, Set<Long> allowedChatIds, String syncRepoUrl, String githubClientId,
+                   String githubPat, String gitUserName, String gitUserEmail, Path workDir, String ollamaUrl,
                    String ollamaModel, ZoneId userZone, double confidenceThreshold) {
         this.botToken = botToken;
         this.allowedChatIds = allowedChatIds;
         this.syncRepoUrl = syncRepoUrl;
+        this.githubClientId = githubClientId;
         this.githubPat = githubPat;
         this.gitUserName = gitUserName;
         this.gitUserEmail = gitUserEmail;
@@ -39,6 +43,11 @@ public final class Config {
         this.ollamaModel = ollamaModel;
         this.userZone = userZone;
         this.confidenceThreshold = confidenceThreshold;
+    }
+
+    /** {@code true} si hay PAT configurado (se usa en vez del Device Flow). */
+    public boolean hasPat() {
+        return githubPat != null && !githubPat.isBlank();
     }
 
     /**
@@ -54,7 +63,11 @@ public final class Config {
             throw new IllegalStateException("ALLOWED_CHAT_IDS no puede estar vacío: un bot abierto es un riesgo de seguridad");
         }
         String repo = require(env, "SYNC_REPO_URL");
-        String pat = require(env, "GITHUB_PAT");
+
+        // PAT opcional; si no hay, el client_id del Device Flow es obligatorio.
+        String pat = optional(env, "GITHUB_PAT", "");
+        boolean hasPat = !pat.isBlank();
+        String clientId = hasPat ? optional(env, "GITHUB_CLIENT_ID", "") : require(env, "GITHUB_CLIENT_ID");
 
         String userName = optional(env, "GIT_AUTHOR_NAME", "PassPort");
         String userEmail = optional(env, "GIT_AUTHOR_EMAIL", "passport@local");
@@ -64,7 +77,7 @@ public final class Config {
         ZoneId zone = ZoneId.of(optional(env, "USER_TIMEZONE", "Europe/Madrid"));
         double threshold = Double.parseDouble(optional(env, "CONFIDENCE_THRESHOLD", "0.6"));
 
-        return new Config(token, ids, repo, pat, userName, userEmail, work,
+        return new Config(token, ids, repo, clientId, hasPat ? pat.trim() : null, userName, userEmail, work,
                 ollamaUrl, ollamaModel, zone, threshold);
     }
 

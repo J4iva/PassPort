@@ -17,6 +17,9 @@ dependencies {
     // Logging mínimo (JGit usa slf4j).
     implementation 'org.slf4j:slf4j-simple:2.0.16'
 
+    // JNA: acceso a DPAPI de Windows (Crypt32) para cifrar el token en reposo.
+    implementation 'net.java.dev.jna:jna-platform:5.14.0'
+
     testImplementation platform('org.junit:junit-bom:5.11.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

@@ -12,7 +12,10 @@ de verdad) y `estructura.md` para la arquitectura.
 - **JDK 17+** (Temurin/OpenJDK).
 - **Ollama** con un modelo Gemma: `ollama pull gemma2:2b`.
 - Un **bot de Telegram** (token de [@BotFather](https://t.me/BotFather)).
-- Un **PAT fine-grained** de GitHub con acceso de escritura SOLO al repo de sync de PASS.
+- Una **OAuth App de GitHub** (para el login por Device Flow, sin tokens manuales):
+  [github.com/settings/developers](https://github.com/settings/developers) → New OAuth App
+  → marca **Enable Device Flow** → copia el **Client ID** (es público) a `GITHUB_CLIENT_ID`.
+  *(Alternativa: definir `GITHUB_PAT` y se salta el Device Flow.)*
 
 ## Configuración (seguridad)
 

@@ -14,7 +14,8 @@ on-device.
 - **Java 17**, **Gradle** (wrapper incluido; multi-módulo).
 - **passport-core**: Java puro + **Gson** (JSON). Sin dependencias de Telegram/Android.
 - **passport-bot**: **TelegramBots 7.10** (long polling + client), **JGit 6.10** (git por
-  HTTPS con PAT), cliente HTTP nativo (`java.net.http`) hacia **Ollama**.
+  HTTPS), **JNA/jna-platform** (DPAPI de Windows para cifrar el token), cliente HTTP
+  nativo (`java.net.http`) hacia **Ollama** y hacia el **OAuth Device Flow** de GitHub.
 - **LLM**: **Gemma** pequeño (p. ej. `gemma2:2b`) servido localmente por **Ollama**.
 - **Tests**: **JUnit 5**.
 
@@ -36,12 +37,15 @@ PassPort/
 │   └── src/test/...  tests de utils, modelo, validación y flujo completo (FakeGitGateway)
 └── passport-bot/                 # FRONTEND Fase 1 (desktop self-hosted)
     └── src/main/java/com/passport/bot/
-        ├── Config           # lee secretos/ajustes del entorno
+        ├── Config, DotEnv   # configuración del entorno + carga de .env
         ├── Authorization    # allowlist de chat_id
         ├── OllamaIntentExtractor   # texto → Intent vía Gemma/Ollama
-        ├── JGitGateway      # impl de GitGateway con JGit
+        ├── JGitGateway      # impl de GitGateway con JGit (token inyectado)
+        ├── auth/            # GitHub OAuth Device Flow + almacén de token
+        │   ├── GitHubDeviceAuth, GitHubAuthenticator   # login con código, sin tokens
+        │   └── TokenStore, DpapiTokenStore, InMemoryTokenStore  # token cifrado (DPAPI)
         ├── TelegramFrontend # recibe, confirma y escribe
-        └── Main             # arranque
+        └── Main             # arranque + resolución de auth
 ```
 
 ## 4. Decisiones clave
@@ -58,8 +62,13 @@ PassPort/
   fiables generando JSON. `RepoWriter` + `Validation` son el único punto de escritura.
 - **Gemma vía Ollama en Fase 1**: forma más simple de correr un LLM local en Java sin
   bindings nativos. Open source y local = privacidad.
-- **Secretos solo en variables de entorno** (token del bot, PAT de GitHub): nunca en el
-  repo ni en el código (`.gitignore` estricto + `.env.example` como plantilla).
+- **Auth de GitHub por OAuth Device Flow** (no PAT manual): el usuario autoriza con un
+  código en el navegador, igual de cómodo que el login de GCM que usa PASS pero **portable
+  a Android** (a diferencia de GCM/CLI). El `client_id` es público; el token resultante se
+  guarda **cifrado con DPAPI** (Windows) y mañana en Android Keystore. Se mantiene un PAT
+  como escape hatch opcional.
+- **Secretos solo en variables de entorno** (token del bot): nunca en el repo ni en el
+  código (`.gitignore` estricto + `.env.example` como plantilla).
 
 ## 5. Herramientas
 

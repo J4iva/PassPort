@@ -27,11 +27,15 @@ public final class JGitGateway implements GitGateway {
     private final PersonIdent author;
     private Git git;
 
-    public JGitGateway(Config cfg) {
+    /**
+     * @param cfg         configuración (repo, identidad de commits).
+     * @param accessToken token de acceso de GitHub (de Device Flow o PAT). GitHub lo
+     *                    acepta como usuario con contraseña vacía en HTTPS básico.
+     */
+    public JGitGateway(Config cfg, String accessToken) {
         this.repoUrl = cfg.syncRepoUrl;
         this.workDir = cfg.workDir.toAbsolutePath();
-        // GitHub acepta el PAT como usuario con contraseña vacía.
-        this.credentials = new UsernamePasswordCredentialsProvider(cfg.githubPat, "");
+        this.credentials = new UsernamePasswordCredentialsProvider(accessToken, "");
         this.author = new PersonIdent(cfg.gitUserName, cfg.gitUserEmail);
     }
 
