@@ -27,19 +27,20 @@ fichero es la fuente persistente del roadmap. El **contrato del formato** del re
   50 min por defecto.
 - Con esto PassPort cubre los **4 tipos** que escribe (§10 del doc).
 
-## ⏳ Fase 4 — Notas redactadas por IA + fechas deterministas (siguiente)
-- **Notas redactadas por IA (modo "elaborar")**: además del modo *dictado* actual (el modelo
-  solo limpia/estructura lo que dictas), un modo donde el LLM **redacta** los apuntes de un
-  tema desde su conocimiento. Mismo pipeline; `NoteIntent` gana un campo `mode`.
-  - **Con el MISMO modelo pequeño** (`gemma2:2b`): por ahora NO se usa un modelo más potente
-    (gemma2:2b ya es pesado para algunos dispositivos, de cara al on-device). Como es poco
-    fiable como fuente de conocimiento, es **obligatorio marcar la nota como IA**: tag
-    `ia-generada` + banner "⚠️ Borrador IA, revisar" + el modelo rellena `## Dudas`. La
-    **confirmación humana** sigue siendo la red de seguridad.
-- **Resolutor de fechas determinista**: parsea en código las fechas en español (relativas y
-  absolutas) y **tiene prioridad** sobre la fecha del LLM; *fallback* a la del LLM si no
-  detecta nada, y a la confirmación humana si no hay fecha. Arregla el bug de fechas mal
-  calculadas (tareas, eventos y sesiones).
+## ✅ Fase 4 — Notas redactadas por IA + fechas deterministas (hecha)
+- **Notas redactadas por IA (modo "elaborar")**: además del modo *dictado* (el modelo limpia/
+  estructura lo que dictas), un modo donde el LLM **redacta** los apuntes de un tema. El
+  cuerpo se genera en **dos pasos** (1ª llamada clasifica/extrae; 2ª genera el texto), porque
+  meter Markdown largo en un campo JSON hacía que el modelo pequeño copiara el esquema.
+  - **Con el MISMO modelo pequeño** (`gemma2:2b`): NO se usa uno más potente (de cara al
+    on-device). Como es poco fiable como fuente de conocimiento, la nota se **marca como IA**:
+    tag `ia-generada` + banner "⚠️ Borrador IA, revisar" + `## Dudas` rellenada. La
+    **confirmación humana** es la red de seguridad.
+- **Resolutor de fechas determinista**: `SpanishDateResolver` parsea en código las fechas en
+  español (relativas y absolutas) y **tiene prioridad** sobre la del LLM; *fallback* a la del
+  LLM si no detecta nada, y a la confirmación humana si no hay fecha. Arregla el bug de fechas
+  mal calculadas (tareas, eventos y sesiones).
+- Validado E2E desde el móvil (nota IA y fecha relativa correctas).
 
 ## ⏳ Fase 5 — Voz a texto (STT) — POR DETERMINAR
 - Aceptar **notas de voz**: transcribir el audio a texto (STT) y meterlo en el mismo pipeline
