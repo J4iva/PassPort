@@ -1,0 +1,33 @@
+// Frontend Fase 1: bot de Telegram auto-alojado. Desechable; la app Android será
+// otro frontend sobre passport-core.
+plugins {
+    id 'application'
+}
+
+dependencies {
+    implementation project(':passport-core')
+
+    // Bot de Telegram (Rubenlagus).
+    implementation 'org.telegram:telegrambots-longpolling:7.10.0'
+    implementation 'org.telegram:telegrambots-client:7.10.0'
+
+    // Git desde Java para clone/pull/commit/push contra el repo de sync.
+    implementation 'org.eclipse.jgit:org.eclipse.jgit:6.10.0.202406032230-r'
+
+    // Logging mínimo (JGit usa slf4j).
+    implementation 'org.slf4j:slf4j-simple:2.0.16'
+
+    testImplementation platform('org.junit:junit-bom:5.11.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+application {
+    mainClass = 'com.passport.bot.Main'
+}
+
+// Ejecutar desde la raíz del proyecto: ahí se busca el .env y se clona sync-repo/.
+tasks.named('run', JavaExec) {
+    workingDir = rootProject.projectDir
+    standardInput = System.in
+}

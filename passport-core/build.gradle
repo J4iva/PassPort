@@ -1,0 +1,14 @@
+// Núcleo portable: lógica determinista y crítica de seguridad.
+// Sin dependencias de Telegram ni Android: reutilizable en la futura app móvil.
+plugins {
+    id 'java-library'
+}
+
+dependencies {
+    // JSON: solo para serializar/parsear; el formato lo controla nuestro código.
+    api 'com.google.code.gson:gson:2.11.0'
+
+    testImplementation platform('org.junit:junit-bom:5.11.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}

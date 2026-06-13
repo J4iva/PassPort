@@ -1,0 +1,56 @@
+# PassPort
+
+Conector que convierte texto en lenguaje natural en **tareas** de [PASS](../Pass) a través
+del repo de sync de GitHub. Empieza como **bot de Telegram** (Fase 1, solo tareas) y
+apunta a una **app móvil** propia con un LLM pequeño (**Gemma**) on-device.
+
+Lee `passport-integration.md` para el contrato exacto del formato del repo (es la fuente
+de verdad) y `estructura.md` para la arquitectura.
+
+## Requisitos
+
+- **JDK 17+** (Temurin/OpenJDK).
+- **Ollama** con un modelo Gemma: `ollama pull gemma2:2b`.
+- Un **bot de Telegram** (token de [@BotFather](https://t.me/BotFather)).
+- Un **PAT fine-grained** de GitHub con acceso de escritura SOLO al repo de sync de PASS.
+
+## Configuración (seguridad)
+
+Los secretos van en variables de **entorno**, nunca en el código ni en el repo:
+
+1. Copia `.env.example` y exporta esas variables en tu shell (o usa un gestor de secretos).
+2. Rellena `ALLOWED_CHAT_IDS` con tu(s) `chat_id`: **un bot abierto deja que cualquiera
+   escriba en tu PASS**. Esta allowlist es obligatoria.
+
+## Compilar y probar
+
+```bash
+./gradlew build        # compila todo
+./gradlew test         # tests del núcleo (JUnit 5)
+```
+
+## Ejecutar el bot (Fase 1)
+
+```bash
+# 1) Arranca Ollama y asegúrate de tener el modelo:
+ollama pull gemma2:2b
+
+# 2) Exporta la configuración (ver .env.example) y lanza:
+./gradlew :passport-bot:run
+```
+
+Flujo: escribes una tarea al bot → Gemma propone qué crear → el bot te pide
+**confirmación** → al confirmar, escribe `data/events/<uuid>.json` (con `[T]` + asignatura)
+y hace commit+push. PASS la importa en su siguiente sync.
+
+## Verificación end-to-end
+
+Ver la sección de verificación del plan / checklist §9 de `passport-integration.md`:
+crear una tarea, comprobar el `.json` en el repo, sincronizar PASS y ver la tarea en
+Calendario y en la vista de tareas.
+
+## Estado
+
+- ✅ Fase 1: núcleo + bot de Telegram, **solo tareas**, solo texto.
+- ⏳ Próximo: notas/eventos/sesiones, audio (STT), y app Android con Gemma on-device
+  reutilizando `passport-core`.

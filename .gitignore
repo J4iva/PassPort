@@ -1,0 +1,28 @@
+# --- Secretos: NUNCA versionar (modo contingencia) ---
+.env
+*.env
+!.env.example
+secrets/
+*.pem
+*.key
+*-token.txt
+
+# Clon local del repo de sync (datos del usuario)
+sync-repo/
+work/
+
+# Script de arranque local (rutas/config propias de la máquina)
+run.ps1
+
+# --- Build / Gradle ---
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# --- IDE / SO ---
+.idea/
+*.iml
+.vscode/
+*.log
+.DS_Store
+Thumbs.db
