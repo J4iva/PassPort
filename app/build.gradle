@@ -45,6 +45,9 @@ dependencies {
     implementation project(':passport-core')
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
 
+    // HTTP para el Device Flow de GitHub y la Git Data API (java.net.http no existe en Android).
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
     // Compose vía BOM (no se fijan versiones manuales de las libs de compose).
     def composeBom = platform('androidx.compose:compose-bom:2026.03.01')
     implementation composeBom

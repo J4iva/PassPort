@@ -74,17 +74,27 @@ móvil. El core es portable vía **desugaring** (D8/R8 para `record`/`sealed`/pa
 **costuras**: git, NLU, STT, token/auth y la UI+orquestación (hoy en `TelegramFrontend`).
 
 **Decisiones fijadas**: UI en **Kotlin + Compose**; **Gemma on-device con MediaPipe** desde el
-principio; git con **JGit** (clona el repo → mantiene el reuso de `RepoWriter`); token en **Android
-Keystore**; **Device Flow** con HTTP reescrito (OkHttp); STT con **vosk-android + `AudioRecord`**
-(el `AudioDecoder`/ffmpeg del bot se descarta). Build: AGP + desugaring nio, minSdk 26.
+principio; git con la **GitHub REST API** (Git Data API: `blob→tree→commit→ref`) — **JGit NO es
+viable en Android** (usa `java.lang.management`, ausente, no cubierto por desugaring), así que se
+reusa `RepoWriter` sobre un workTree en `filesDir` y el gateway hace el commit vía REST; token en
+**Android Keystore directo (AES/GCM)** (EncryptedSharedPreferences está deprecado en 2026);
+**Device Flow** con HTTP reescrito (**OkHttp**, porque `java.net.http` no existe en Android); STT
+con **vosk-android + `AudioRecord`** (el `AudioDecoder`/ffmpeg del bot se descarta). Build: AGP +
+desugaring nio, minSdk 26.
 
 Sub-roadmap (cada incremento, verificable en el móvil):
 - **6.0 — Cimientos + prueba de reuso del core**: módulo `:app` (Kotlin/Compose) + desugaring;
   correr un `Intent` hardcodeado contra el core con un `GitGateway` en memoria. **✅ hecho,
   verificado on-device** (Android 16): el core crea tarea+asignatura+manifest en el móvil sin
   cambios (`java.nio.file`/`java.time`/`record`/`sealed` vía desugaring nio).
-- **6.1 — Persistencia + auth**: `AndroidJGitGateway` + `AndroidKeystoreTokenStore` + Device Flow;
-  un Intent hardcodeado hace commit+push al repo real.
+- **6.1 — Persistencia + auth** (REST, no JGit):
+  - **6.1a ✅ hecho, verificado on-device**: Device Flow (OkHttp) + `AndroidKeystoreTokenStore`
+    (AES/GCM) + pantalla de login. El *polling* del token es **resiliente** a cortes de red
+    transitorios (la app en 2º plano durante el navegador, o VPN intermitente) — reintenta en vez de
+    abortar. El token nunca se loguea.
+  - **6.1b** (pendiente): `AndroidRestGateway` (Git Data API) sobre workTree en `filesDir`; un Intent
+    hardcodeado hace commit+push **a un repo de pruebas** (no al PASS real hasta validar).
+  - Modo contingencia (token/OAuth/red).
 - **6.2 — LLM on-device**: `MediaPipeIntentExtractor` (refactor de la lógica prompt/parse a core) +
   provisión del modelo Gemma; texto → intención on-device → confirmar → push.
 - **6.3 — UI/orquestación**: portar el flujo de `TelegramFrontend` a `ViewModel` + pantallas Compose.
