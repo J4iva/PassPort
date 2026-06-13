@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema mínimo: la UI la pinta Compose; el tema de ventana solo necesita NoActionBar.
+         Usamos un tema de plataforma para no depender de Material Components (XML). -->
+    <style name="Theme.PassPort" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

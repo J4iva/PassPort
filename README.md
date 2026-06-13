@@ -16,6 +16,9 @@ de verdad) y `estructura.md` para la arquitectura.
   [github.com/settings/developers](https://github.com/settings/developers) → New OAuth App
   → marca **Enable Device Flow** → copia el **Client ID** (es público) a `GITHUB_CLIENT_ID`.
   *(Alternativa: definir `GITHUB_PAT` y se salta el Device Flow.)*
+- *(Opcional, notas de voz / Fase 5)* **ffmpeg** en el PATH y el modelo
+  [`vosk-model-small-es-0.42`](https://alphacephei.com/vosk/models) descomprimido, con
+  `VOSK_MODEL_PATH` apuntando a su carpeta. Sin esto el bot ignora las notas de voz.
 
 ## Configuración (seguridad)
 
@@ -61,5 +64,6 @@ Calendario y en la vista de tareas.
   PassPort cubre ya los 4 tipos del doc (tarea/evento/nota/sesión).
 - ✅ Fase 4: **notas redactadas por IA** (marcadas como tal) + **resolutor de fechas
   determinista** (prioritario sobre el LLM, con fallback a la IA y a la confirmación).
-- ⏳ Próximo: voz a texto (STT) y app Android con Gemma on-device reutilizando
-  `passport-core`. Ver `roadmap.md`.
+- ⏳ Fase 5: **notas de voz (STT)** con **Vosk** on-device en el backend; el texto entra en el
+  mismo pipeline. Implementada; pendiente de validar E2E (requiere ffmpeg + modelo). Ver `roadmap.md`.
+- ⏳ Próximo: app Android con Gemma on-device reutilizando `passport-core`. Ver `roadmap.md`.

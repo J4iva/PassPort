@@ -42,15 +42,54 @@ fichero es la fuente persistente del roadmap. El **contrato del formato** del re
   mal calculadas (tareas, eventos y sesiones).
 - Validado E2E desde el móvil (nota IA y fecha relativa correctas).
 
-## ⏳ Fase 5 — Voz a texto (STT) — POR DETERMINAR
-- Aceptar **notas de voz**: transcribir el audio a texto (STT) y meterlo en el mismo pipeline
-  de intención. Motor de STT, on-device vs servidor, idiomas, límites de tamaño/duración del
-  audio y borrado tras transcribir... **están por determinar**.
+## ⚠️ Fase 5 — Voz a texto (STT) — implementada, NO se prueba (se desecha al portar)
+- Acepta **notas de voz**: el bot descarga el audio, lo transcribe y mete el texto en el MISMO
+  pipeline de intención (`audio → texto → extractor → confianza → confirmación → apply`). Una nota
+  de voz dictada cae natural en `NoteMode.DICTATED`, pero vale para los 4 tipos.
+- **Motor: Vosk** (Kaldi), no Whisper. Razón: API oficial de Java *y* de Android → el **mismo motor
+  se reutiliza on-device** en la Fase 6 (objetivo del usuario); bajo consumo, embebible en el JVM
+  sin servidor, offline. Modelo `vosk-model-small-es-0.42` (~39 MB), descargado **out-of-band**
+  (`VOSK_MODEL_PATH`); el grande es un *drop-in*. Su menor precisión la cubre la **confirmación
+  humana** (ya es la red de seguridad) + un **eco** de la transcripción ("He entendido: «…»").
+- **La transcripción corre en el backend (PC), no en el móvil**: con un bot de Telegram el audio
+  viaja sí o sí al backend. El "on-device" llega en la Fase 6 cambiando **solo** `AudioDecoder`.
+- **Costura portable**: interfaz `Transcriber` en `passport-core` (recibe PCM 16 kHz); impl
+  `VoskTranscriber` y decodificación `AudioDecoder` (ffmpeg: OGG/Opus→PCM) en `passport-bot`.
+- **Seguridad (§8.6, modo contingencia)**: STT opcional (sin modelo, el bot sirve texto igual);
+  mismo allowlist de `chat_id` que el texto; topes de duración/tamaño (`MAX_VOICE_SECONDS=120`,
+  `MAX_VOICE_BYTES=10 MiB`) + recorte `-t` de ffmpeg; `ProcessBuilder` sin shell; **borrado del
+  audio tras transcribir**; errores sin stack trace al usuario.
+- **Decisión: NO se valida E2E.** El bot de Telegram es un escalón desechable y la parte
+  específica del bot (descarga del audio de Telegram + `AudioDecoder`/ffmpeg) se **tira** al portar
+  a Android. Lo que **se conserva** es la interfaz `Transcriber` (PCM 16 kHz → texto) y la elección
+  de **Vosk**: en la app (Fase 6) se graba PCM directo con `AudioRecord` y se usa **vosk-android**,
+  reutilizando la lógica de `VoskTranscriber`. Por eso no merece la pena instalar ffmpeg + modelo
+  solo para probar el bot.
 
-## ⏳ Fase 6 — App propia (Android) — POR DETERMINAR
-- App móvil (Android primero) que reutilice `passport-core`, con el LLM pequeño **on-device**
-  y commit/push al repo desde el móvil. Estructura, funcionamiento, UI y modelo concretos
-  **están por determinar**; se planificará en su momento.
+## ⏳ Fase 6 — App propia (Android), LLM on-device — EN CURSO
+App Android que reutiliza `passport-core` (negocio intacto: `PassportService`, `*Intent`/`*Record`,
+`*Writer`, `SpanishDateResolver`…), con el LLM pequeño **on-device** y commit/push al repo desde el
+móvil. El core es portable vía **desugaring** (D8/R8 para `record`/`sealed`/pattern-matching;
+`desugar_jdk_libs` variante **nio** para `java.time` + `java.nio.file`). Solo se reescriben las
+**costuras**: git, NLU, STT, token/auth y la UI+orquestación (hoy en `TelegramFrontend`).
+
+**Decisiones fijadas**: UI en **Kotlin + Compose**; **Gemma on-device con MediaPipe** desde el
+principio; git con **JGit** (clona el repo → mantiene el reuso de `RepoWriter`); token en **Android
+Keystore**; **Device Flow** con HTTP reescrito (OkHttp); STT con **vosk-android + `AudioRecord`**
+(el `AudioDecoder`/ffmpeg del bot se descarta). Build: AGP + desugaring nio, minSdk 26.
+
+Sub-roadmap (cada incremento, verificable en el móvil):
+- **6.0 — Cimientos + prueba de reuso del core**: módulo `:app` (Kotlin/Compose) + desugaring;
+  correr un `Intent` hardcodeado contra el core con un `GitGateway` en memoria. **✅ hecho,
+  verificado on-device** (Android 16): el core crea tarea+asignatura+manifest en el móvil sin
+  cambios (`java.nio.file`/`java.time`/`record`/`sealed` vía desugaring nio).
+- **6.1 — Persistencia + auth**: `AndroidJGitGateway` + `AndroidKeystoreTokenStore` + Device Flow;
+  un Intent hardcodeado hace commit+push al repo real.
+- **6.2 — LLM on-device**: `MediaPipeIntentExtractor` (refactor de la lógica prompt/parse a core) +
+  provisión del modelo Gemma; texto → intención on-device → confirmar → push.
+- **6.3 — UI/orquestación**: portar el flujo de `TelegramFrontend` a `ViewModel` + pantallas Compose.
+- **6.4 — Voz on-device**: `AudioRecord` (PCM 16 kHz) → `Transcriber` con vosk-android.
+- **6.5 — Pulido**: ajustes (repo, client_id, zona horaria), gestión de modelos, onboarding, errores.
 
 ## Backlog (sin orden fijo)
 - **Edición/borrado** de elementos (tombstones, §5.5).

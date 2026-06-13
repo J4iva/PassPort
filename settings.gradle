@@ -1,4 +1,24 @@
+// pluginManagement DEBE ir antes que nada: resuelve AGP/Kotlin/Compose.
+// google() es imprescindible para com.android.*; gradlePluginPortal() para Kotlin.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+// Repos de dependencias centralizados para TODOS los módulos.
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.PREFER_SETTINGS
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
 rootProject.name = 'passport'
 
 include 'passport-core'
 include 'passport-bot'
+include 'app'

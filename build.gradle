@@ -1,18 +1,32 @@
-// Configuración común a todos los módulos de PassPort.
-subprojects {
-    apply plugin: 'java'
+// Build multi-módulo de PassPort.
+//
+// NOTA: ya NO usamos `subprojects { apply plugin: 'java' }` porque el módulo Android
+// ':app' (AGP + Kotlin) NO debe recibir el plugin 'java' (lo rompería: AGP aporta su
+// propio source set y toolchain). Por eso:
+//   1) Declaramos AGP/Kotlin/Compose con `apply false` para FIJAR versiones de forma
+//      centralizada; cada módulo decide si los aplica.
+//   2) Acotamos la config JVM (Java 17 + JUnit) SOLO a los módulos JVM con configure([...]).
+plugins {
+    id 'com.android.application'             version '8.13.0' apply false
+    id 'org.jetbrains.kotlin.android'        version '2.2.20' apply false
+    // El plugin de Compose va EXACTAMENTE a la misma versión que Kotlin.
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.20' apply false
+}
 
+allprojects {
     group = 'com.passport'
     version = '0.1.0'
+}
+
+// Config JVM SOLO para los módulos Java; el ':app' (Android) queda fuera a propósito:
+// su toolchain y encoding los gestiona AGP/Kotlin. Los repos vienen de settings.gradle.
+configure([project(':passport-core'), project(':passport-bot')]) {
+    apply plugin: 'java'
 
     java {
         toolchain {
             languageVersion = JavaLanguageVersion.of(17)
         }
-    }
-
-    repositories {
-        mavenCentral()
     }
 
     tasks.withType(JavaCompile).configureEach {

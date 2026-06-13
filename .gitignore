@@ -11,6 +11,9 @@ secrets/
 sync-repo/
 work/
 
+# Modelos de STT (Vosk): pesados, se descargan out-of-band (no se versionan)
+vosk-model-*/
+
 # Script de arranque local (rutas/config propias de la máquina)
 run.ps1
 
@@ -18,6 +21,15 @@ run.ps1
 .gradle/
 build/
 !gradle/wrapper/gradle-wrapper.jar
+
+# --- Android ---
+# Ruta del SDK propia de cada máquina (la genera Android Studio / el build).
+local.properties
+*.keystore
+*.jks
+.cxx/
+app/build/
+captures/
 
 # --- IDE / SO ---
 .idea/
