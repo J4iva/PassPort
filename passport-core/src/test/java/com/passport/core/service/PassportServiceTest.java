@@ -1,6 +1,8 @@
 package com.passport.core.service;
 
+import com.passport.core.model.EventIntent;
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,6 +39,27 @@ class PassportServiceTest {
         assertInstanceOf(NoteResult.class, o);
         assertTrue(hasFile(repo.resolve("notes"), ".md"));
         assertFalse(Files.exists(repo.resolve("data").resolve("subjects")));
+    }
+
+    @Test
+    void routesEventIntentToEvent(@TempDir Path repo) throws Exception {
+        PassportService svc = new PassportService(new FakeGitGateway(repo), MADRID);
+        Outcome o = svc.apply(new EventIntent("Clase", "Cálculo",
+                LocalDateTime.of(2026, 6, 15, 10, 0), null, false, 0.9));
+
+        assertInstanceOf(EventResult.class, o);
+        assertTrue(hasFile(repo.resolve("data").resolve("events"), ".json"));
+    }
+
+    @Test
+    void routesSessionIntentToLinkedSessionAndEvent(@TempDir Path repo) throws Exception {
+        PassportService svc = new PassportService(new FakeGitGateway(repo), MADRID);
+        Outcome o = svc.apply(new SessionIntent("Historia", "Repaso",
+                LocalDateTime.of(2026, 6, 15, 17, 0), 0, 0.9));
+
+        assertInstanceOf(SessionResult.class, o);
+        assertTrue(hasFile(repo.resolve("data").resolve("sessions"), ".json"));
+        assertTrue(hasFile(repo.resolve("data").resolve("events"), ".json"));
     }
 
     private static boolean hasFile(Path dir, String ext) throws Exception {

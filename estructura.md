@@ -6,8 +6,9 @@ Conector que convierte **lenguaje natural** ("entregar la práctica 3 de Cálcul
 "apunta para Cálculo: la integral por partes es…") en datos reales de **PASS** (la app de
 escritorio de estudio). No habla con PASS directamente: escribe ficheros en el **repo
 privado de GitHub** que PASS ya usa para sincronizar, y PASS los importa solo en su
-siguiente sync. Hoy crea **tareas** (`data/events/<id>.json` con `[T]`) y **notas de clase**
-(`notes/*.md`) desde un **bot de Telegram**, clasificando el tipo con el LLM; el objetivo
+siguiente sync. Crea los 4 tipos del doc — **tareas** (`data/events` con `[T]`), **eventos**
+de calendario, **sesiones** de estudio (sesión + evento enlazado) y **notas de clase**
+(`notes/*.md`) — desde un **bot de Telegram**, clasificando el tipo con el LLM; el objetivo
 final es una app móvil propia con el LLM on-device.
 
 ## 2. Tecnologías
@@ -30,12 +31,12 @@ PassPort/
 ├── settings.gradle, build.gradle, gradlew[.bat]
 ├── passport-core/                # NÚCLEO PORTABLE (reutilizable en la futura app Android)
 │   └── src/main/java/com/passport/core/
-│       ├── model/    Intent(sellado)→TaskIntent/NoteIntent, EventRecord, SubjectRecord, NoteRecord
+│       ├── model/    Intent(sellado)→Task/Note/Event/SessionIntent; Event/Subject/Note/SessionRecord
 │       ├── util/     Uuids, IsoUtc, Sanitize, Validation(+Exception)
-│       ├── repo/     GitGateway(interfaz), RepoWriter, SubjectResolver, Manifest, GitException
+│       ├── repo/     GitGateway(interfaz), RepoWriter, SubjectResolver(resolveOrCreate), Manifest
 │       ├── intent/   IntentExtractor(interfaz), IntentException
-│       └── service/  PassportService(router), TaskWriter, NoteWriter, Outcome→TaskResult/NoteResult
-│   └── src/test/...  tests de utils, modelo, golden de notas, colisión, routing (FakeGitGateway)
+│       └── service/  PassportService(router); Task/Note/Event/SessionWriter; Outcome→*Result
+│   └── src/test/...  tests de utils, modelo, golden (notas/sesión), colisión, refs cruzadas, routing
 └── passport-bot/                 # FRONTEND Fase 1 (desktop self-hosted)
     └── src/main/java/com/passport/bot/
         ├── Config, DotEnv   # configuración del entorno + carga de .env

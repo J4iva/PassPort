@@ -1,7 +1,6 @@
 package com.passport.core.service;
 
 import com.passport.core.model.EventRecord;
-import com.passport.core.model.SubjectRecord;
 import com.passport.core.model.TaskIntent;
 import com.passport.core.repo.GitException;
 import com.passport.core.repo.GitGateway;
@@ -14,7 +13,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.ZoneId;
-import java.util.Optional;
 
 /**
  * Orquesta el caso de crear una tarea en PASS a partir de un {@link TaskIntent} ya
@@ -62,28 +60,17 @@ public final class TaskWriter {
 
             // 2) Resolver o crear la asignatura (en el mismo push, §4).
             String subjectName = intent.subjectName().trim();
-            Optional<SubjectRecord> existing = subjects.findByName(wt, subjectName);
-            String subjectId;
-            boolean created;
-            if (existing.isPresent()) {
-                subjectId = existing.get().id();
-                created = false;
-            } else {
-                SubjectRecord s = SubjectRecord.create(subjectName);
-                repo.writeSubject(wt, s);
-                subjectId = s.id();
-                created = true;
-            }
+            SubjectResolver.Resolved subject = subjects.resolveOrCreate(wt, subjectName, repo);
 
             // 3) Construir y escribir la tarea (UUID y prefijo [T] los pone el código).
             String dueUtc = IsoUtc.fromLocal(intent.dueLocal(), zone);
-            EventRecord task = EventRecord.task(intent.title(), subjectId, dueUtc, IsoUtc.now());
+            EventRecord task = EventRecord.task(intent.title(), subject.id(), dueUtc, IsoUtc.now());
             repo.writeEvent(wt, task);
 
             // 4) Publicar.
             git.commitAllAndPush("PassPort: tarea " + task.title());
 
-            return new TaskResult(task.id(), task.title(), subjectName, created, dueUtc);
+            return new TaskResult(task.id(), task.title(), subjectName, subject.created(), dueUtc);
         } catch (IOException e) {
             throw new UncheckedIOException("Error escribiendo ficheros del repo", e);
         }

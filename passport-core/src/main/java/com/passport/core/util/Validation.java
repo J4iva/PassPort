@@ -1,9 +1,11 @@
 package com.passport.core.util;
 
 import com.passport.core.model.EventRecord;
+import com.passport.core.model.SessionRecord;
 import com.passport.core.model.SubjectRecord;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 
 /**
  * Última línea de defensa antes de escribir en el repo (§8.4 del doc). PASS revalida
@@ -14,6 +16,9 @@ public final class Validation {
 
     /** PASS ignora ficheros mayores de 256 KiB. */
     public static final int MAX_FILE_BYTES = 256 * 1024;
+
+    /** Estados válidos de una sesión (§5.4). */
+    private static final Set<String> SESSION_STATUSES = Set.of("planned", "completed", "aborted");
 
     private Validation() {
     }
@@ -39,6 +44,26 @@ public final class Validation {
             requireUuid(e.subjectId(), "event.subject_id");
         }
         checkContentSize(e.toJson().toString(), "event " + e.id());
+    }
+
+    /** Valida una sesión de estudio (§5.4). */
+    public static void checkSession(SessionRecord s) {
+        requireUuid(s.id(), "session.id");
+        if (!SESSION_STATUSES.contains(s.status())) {
+            throw new ValidationException("session.status inválido: " + s.status());
+        }
+        requireIso(s.startedAt(), "session.started_at");
+        requireIso(s.updatedAt(), "session.updated_at");
+        if (s.subjectId() != null && !s.subjectId().isBlank()) {
+            requireUuid(s.subjectId(), "session.subject_id");
+        }
+        if (s.strategyId() != null && !s.strategyId().isBlank()) {
+            requireUuid(s.strategyId(), "session.strategy_id");
+        }
+        if (s.eventId() != null && !s.eventId().isBlank()) {
+            requireUuid(s.eventId(), "session.event_id");
+        }
+        checkContentSize(s.toJson().toString(), "session " + s.id());
     }
 
     /** Comprueba que un UUID destinado a ser nombre de fichero es válido. */

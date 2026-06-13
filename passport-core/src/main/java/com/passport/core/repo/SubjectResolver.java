@@ -20,6 +20,25 @@ import java.util.stream.Stream;
  */
 public final class SubjectResolver {
 
+    /** Resultado de resolver una asignatura: su id y si hubo que crearla. */
+    public record Resolved(String id, boolean created) {
+    }
+
+    /**
+     * Resuelve el {@code subject_id} por nombre y, si no existe, crea la asignatura en el
+     * mismo push (§4). Patrón compartido por las escrituras de tarea/evento/sesión.
+     */
+    public Resolved resolveOrCreate(Path workTree, String name, RepoWriter repo) throws IOException {
+        String trimmed = name.trim();
+        Optional<SubjectRecord> existing = findByName(workTree, trimmed);
+        if (existing.isPresent()) {
+            return new Resolved(existing.get().id(), false);
+        }
+        SubjectRecord created = SubjectRecord.create(trimmed);
+        repo.writeSubject(workTree, created);
+        return new Resolved(created.id(), true);
+    }
+
     /** Busca una asignatura por nombre (sin distinguir mayúsculas/espacios extra). */
     public Optional<SubjectRecord> findByName(Path workTree, String name) {
         if (name == null || name.isBlank()) {

@@ -41,6 +41,23 @@ public record EventRecord(
                 Uuids.newId(), title, "", dueUtc, dueUtc, false, "", subjectId, null, updatedAt);
     }
 
+    /** Construye un EVENTO normal (§6.4): sin prefijo {@code [T]}, con inicio y fin. */
+    public static EventRecord event(String title, String subjectId, String startUtc, String endUtc,
+                                    boolean allDay, String updatedAt) {
+        return new EventRecord(
+                Uuids.newId(), title.strip(), "", startUtc, endUtc, allDay, "", subjectId, null, updatedAt);
+    }
+
+    /**
+     * Construye el evento de planificación de una sesión (§6.3): enlaza con la sesión por
+     * {@code source_session_id}. El id (del evento) lo genera el código; léelo con {@link #id()}.
+     */
+    public static EventRecord sessionEvent(String title, String subjectId, String startUtc, String endUtc,
+                                           String sourceSessionId, String updatedAt) {
+        return new EventRecord(
+                Uuids.newId(), title.strip(), "", startUtc, endUtc, false, "", subjectId, sourceSessionId, updatedAt);
+    }
+
     /** Serializa al JSON EXACTO que importa PASS. Campos opcionales nulos se omiten. */
     public JsonObject toJson() {
         JsonObject o = new JsonObject();

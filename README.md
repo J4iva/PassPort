@@ -56,6 +56,8 @@ Calendario y en la vista de tareas.
 
 - ✅ Fase 1: núcleo + bot de Telegram, **tareas**, solo texto, auth Device Flow.
 - ✅ Fase 2: **notas de clase** (`notes/*.md`) + **router de intención** (el LLM clasifica
-  tarea/nota; confirmación humana antes de escribir).
-- ⏳ Próximo: eventos y sesiones, resolutor de fechas determinista, audio (STT), y app
-  Android con Gemma on-device reutilizando `passport-core`.
+  el tipo; confirmación humana antes de escribir).
+- ✅ Fase 3: **eventos de calendario** y **sesiones de estudio** (sesión + evento enlazado).
+  PassPort cubre ya los 4 tipos del doc (tarea/evento/nota/sesión).
+- ⏳ Próximo: resolutor de fechas determinista, audio (STT), y app Android con Gemma
+  on-device reutilizando `passport-core`. Ver `roadmap.md`.

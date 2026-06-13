@@ -4,8 +4,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.passport.core.intent.IntentException;
 import com.passport.core.intent.IntentExtractor;
+import com.passport.core.model.EventIntent;
 import com.passport.core.model.Intent;
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
 
 import java.net.URI;
@@ -58,34 +60,24 @@ public final class OllamaIntentExtractor implements IntentExtractor {
     private String buildPrompt(String userText) {
         LocalDate today = LocalDate.now(zone);
         String weekday = today.getDayOfWeek().getDisplayName(TextStyle.FULL, ES);
-        // Prompt cerrado: clasifica tarea/nota y devuelve SOLO un objeto JSON, sin texto extra.
+        // Prompt cerrado: clasifica en 1 de 4 tipos y devuelve SOLO un objeto JSON.
         return """
-                Eres un asistente para una app de estudio. Clasifica el mensaje del usuario y
-                devuelve SOLO un objeto JSON, sin texto adicional.
+                Eres un asistente para una app de estudio. Clasifica el mensaje del usuario en UN
+                tipo y devuelve SOLO un objeto JSON, sin texto adicional.
 
                 Hoy es %s (%s), zona horaria del usuario: %s.
 
-                Elige "type":
-                - "task": algo que hay que ENTREGAR o HACER para una fecha (deadline, entrega, examen).
-                - "note": CONTENIDO para recordar o estudiar (apuntes, explicaciones, ideas de clase).
+                Tipos:
+                - "task": algo que hay que ENTREGAR o HACER para una fecha (deadline, entrega).
+                - "event": algo que OCURRE a una hora (clase, reunión, examen, cita).
+                - "session": una SESIÓN de estudio/pomodoro que se quiere PLANIFICAR (con duración).
+                - "note": CONTENIDO para recordar o estudiar (apuntes, explicaciones, ideas).
 
-                Si es "task", usa EXACTAMENTE este esquema:
-                {
-                  "type": "task",
-                  "title": "texto corto de la tarea, sin la asignatura",
-                  "subject": "nombre de la asignatura o null si no se menciona",
-                  "due": "fecha y hora local en formato YYYY-MM-DDTHH:MM, o YYYY-MM-DD si no hay hora",
-                  "confidence": numero entre 0 y 1
-                }
-
-                Si es "note", usa EXACTAMENTE este esquema:
-                {
-                  "type": "note",
-                  "topic": "tema corto de la nota",
-                  "subject": "nombre de la asignatura o null si no se menciona",
-                  "body": "los apuntes organizados y limpios en Markdown; NO inventes ni omitas informacion",
-                  "confidence": numero entre 0 y 1
-                }
+                Usa EXACTAMENTE las claves del esquema del tipo elegido:
+                task:    {"type":"task","title":"...","subject":"... o null","due":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","confidence":0-1}
+                event:   {"type":"event","title":"...","subject":"... o null","start":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","end":"YYYY-MM-DDTHH:MM o null","confidence":0-1}
+                session: {"type":"session","subject":"... o null","topic":"... o null","start":"YYYY-MM-DDTHH:MM","planned_min":entero o null,"confidence":0-1}
+                note:    {"type":"note","topic":"...","subject":"... o null","body":"apuntes en Markdown; NO inventes ni omitas","confidence":0-1}
 
                 Mensaje del usuario:
                 %s
@@ -135,13 +127,16 @@ public final class OllamaIntentExtractor implements IntentExtractor {
 
     private Intent toIntent(JsonObject o) throws IntentException {
         String type = optString(o, "type");
-        if ("task".equalsIgnoreCase(type)) {
-            return toTask(o);
+        if (type == null) {
+            throw new IntentException("No pude clasificar el mensaje (falta el tipo)");
         }
-        if ("note".equalsIgnoreCase(type)) {
-            return toNote(o);
-        }
-        throw new IntentException("No pude clasificar el mensaje (esperaba una tarea o una nota)");
+        return switch (type.toLowerCase(Locale.ROOT)) {
+            case "task" -> toTask(o);
+            case "note" -> toNote(o);
+            case "event" -> toEvent(o);
+            case "session" -> toSession(o);
+            default -> throw new IntentException("No pude clasificar el mensaje (tipo desconocido: " + type + ")");
+        };
     }
 
     private TaskIntent toTask(JsonObject o) throws IntentException {
@@ -170,9 +165,64 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         return new NoteIntent(topic.strip(), subject, body.strip(), confidence(o));
     }
 
+    private EventIntent toEvent(JsonObject o) throws IntentException {
+        String title = optString(o, "title");
+        if (title == null || title.isBlank()) {
+            throw new IntentException("No se identificó el título del evento");
+        }
+        Parsed start = parseDate(optString(o, "start"));
+        if (start == null) {
+            throw new IntentException("No se identificó la fecha del evento");
+        }
+        Parsed endParsed = parseDate(optString(o, "end"));
+        LocalDateTime end = endParsed != null ? endParsed.dateTime() : null;
+        boolean allDay = !start.hasTime();
+        return new EventIntent(title.strip(), optString(o, "subject"), start.dateTime(), end, allDay, confidence(o));
+    }
+
+    private SessionIntent toSession(JsonObject o) throws IntentException {
+        Parsed start = parseDate(optString(o, "start"));
+        if (start == null) {
+            throw new IntentException("No se identificó la hora de inicio de la sesión");
+        }
+        return new SessionIntent(optString(o, "subject"), optString(o, "topic"),
+                start.dateTime(), optInt(o, "planned_min"), confidence(o));
+    }
+
     private static double confidence(JsonObject o) {
         return o.has("confidence") && o.get("confidence").isJsonPrimitive()
                 ? clamp(o.get("confidence").getAsDouble()) : 0.0;
+    }
+
+    private static int optInt(JsonObject o, String key) {
+        if (!o.has(key) || o.get(key).isJsonNull()) {
+            return 0;
+        }
+        try {
+            return o.get(key).getAsInt();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Fecha parseada del modelo, con marca de si traía hora (si no, es de día completo). */
+    private record Parsed(LocalDateTime dateTime, boolean hasTime) {
+    }
+
+    /** Parsea "YYYY-MM-DDTHH:MM" (con hora) o "YYYY-MM-DD" (día completo → 00:00). */
+    private static Parsed parseDate(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String s = raw.trim();
+        try {
+            if (s.length() > 10) {
+                return new Parsed(LocalDateTime.parse(s.substring(0, 16), DueParser.DATE_TIME), true);
+            }
+            return new Parsed(LocalDate.parse(s, DueParser.DATE).atStartOfDay(), false);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String optString(JsonObject o, String key) {

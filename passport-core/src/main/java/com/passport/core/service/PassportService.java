@@ -1,7 +1,9 @@
 package com.passport.core.service;
 
+import com.passport.core.model.EventIntent;
 import com.passport.core.model.Intent;
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
 import com.passport.core.repo.GitException;
 import com.passport.core.repo.GitGateway;
@@ -18,10 +20,14 @@ public final class PassportService {
 
     private final TaskWriter taskWriter;
     private final NoteWriter noteWriter;
+    private final EventWriter eventWriter;
+    private final SessionWriter sessionWriter;
 
     public PassportService(GitGateway git, ZoneId zone) {
         this.taskWriter = new TaskWriter(git, zone);
         this.noteWriter = new NoteWriter(git, zone);
+        this.eventWriter = new EventWriter(git, zone);
+        this.sessionWriter = new SessionWriter(git, zone);
     }
 
     /**
@@ -36,6 +42,12 @@ public final class PassportService {
         }
         if (intent instanceof NoteIntent note) {
             return noteWriter.createNote(note);
+        }
+        if (intent instanceof EventIntent event) {
+            return eventWriter.createEvent(event);
+        }
+        if (intent instanceof SessionIntent session) {
+            return sessionWriter.createSession(session);
         }
         throw new ValidationException("Tipo de intención no soportado: " + intent.getClass().getSimpleName());
     }

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.passport.core.model.EventRecord;
 import com.passport.core.model.NoteRecord;
+import com.passport.core.model.SessionRecord;
 import com.passport.core.model.SubjectRecord;
 import com.passport.core.util.Validation;
 
@@ -20,7 +21,8 @@ import java.nio.file.Path;
  */
 public final class RepoWriter {
 
-    private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
+    // serializeNulls: preserva los null explícitos (p. ej. session.strategy_id, §5.4).
+    private final Gson gson = new GsonBuilder().setPrettyPrinting().serializeNulls().create();
 
     /** Asegura {@code manifest.json {format:1}}. */
     public void ensureManifest(Path workTree) throws IOException {
@@ -37,6 +39,12 @@ public final class RepoWriter {
     public Path writeEvent(Path workTree, EventRecord event) throws IOException {
         Validation.checkEvent(event);
         return write(workTree.resolve("data").resolve("events"), event.id(), event.toJson().toString());
+    }
+
+    /** Valida y escribe {@code data/sessions/<id>.json}. */
+    public Path writeSession(Path workTree, SessionRecord session) throws IOException {
+        Validation.checkSession(session);
+        return write(workTree.resolve("data").resolve("sessions"), session.id(), session.toJson().toString());
     }
 
     /**

@@ -2,13 +2,17 @@ package com.passport.bot;
 
 import com.passport.core.intent.IntentException;
 import com.passport.core.intent.IntentExtractor;
+import com.passport.core.model.EventIntent;
 import com.passport.core.model.Intent;
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
 import com.passport.core.repo.GitGateway;
+import com.passport.core.service.EventResult;
 import com.passport.core.service.NoteResult;
 import com.passport.core.service.Outcome;
 import com.passport.core.service.PassportService;
+import com.passport.core.service.SessionResult;
 import com.passport.core.service.TaskResult;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.longpolling.util.LongPollingSingleThreadUpdateConsumer;
@@ -37,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TelegramFrontend implements LongPollingSingleThreadUpdateConsumer {
 
     private static final DateTimeFormatter HUMAN = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final DateTimeFormatter HUMAN_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final String CONFIRM = "confirm";
     private static final String CANCEL = "cancel";
 
@@ -79,10 +84,12 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
         }
         String text = message.getText().strip();
         if (text.equals("/start") || text.equals("/help")) {
-            send(chatId, "Hola. Puedo crear dos cosas en PASS:\n"
+            send(chatId, "Hola. Puedo crear esto en PASS a partir de lo que me escribas:\n"
                     + "• Tarea: \"Entregar la práctica 3 de Cálculo el viernes que viene\".\n"
+                    + "• Evento: \"Tengo clase de Cálculo el lunes a las 10\".\n"
+                    + "• Sesión: \"Planifica una sesión de estudio de Historia mañana a las 5\".\n"
                     + "• Nota: \"Apunta para Cálculo: la integral por partes es ∫u dv = uv − ∫v du\".\n"
-                    + "Escríbeme y te pediré confirmación antes de guardar.");
+                    + "Te pediré confirmación antes de guardar.");
             return;
         }
 
@@ -149,6 +156,27 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
                     + "• Apuntes:\n" + preview(note.body()) + "\n\n"
                     + "¿Lo confirmas?";
         }
+        if (intent instanceof EventIntent event) {
+            String cuando = event.allDay()
+                    ? HUMAN_DATE.format(event.startLocal()) + " (todo el día)"
+                    : HUMAN.format(event.startLocal())
+                            + (event.endLocal() != null ? " – " + HUMAN.format(event.endLocal()) : "");
+            return "Voy a crear este EVENTO:\n\n"
+                    + "• Evento: " + event.title() + "\n"
+                    + "• Asignatura: " + (event.hasSubject() ? event.subjectName() : "(ninguna)") + "\n"
+                    + "• Cuándo: " + cuando + "\n\n"
+                    + "¿Lo confirmas?";
+        }
+        if (intent instanceof SessionIntent session) {
+            String duracion = session.plannedMin() > 0 ? session.plannedMin() + " min" : "50 min (por defecto)";
+            String tema = (session.topic() != null && !session.topic().isBlank()) ? session.topic() : "(libre)";
+            return "Voy a crear esta SESIÓN de estudio:\n\n"
+                    + "• Asignatura: " + (session.hasSubject() ? session.subjectName() : "(ninguna)") + "\n"
+                    + "• Tema: " + tema + "\n"
+                    + "• Inicio: " + HUMAN.format(session.startLocal()) + "\n"
+                    + "• Duración: " + duracion + "\n\n"
+                    + "¿Lo confirmas?";
+        }
         return "¿Lo confirmas?";
     }
 
@@ -168,6 +196,28 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
             return "Hecho. He subido la nota al repo:\n"
                     + "• " + r.relativePath() + "\n\n"
                     + "Aparecerá en PASS (y en tu vault de Obsidian) en la próxima sincronización.";
+        }
+        if (outcome instanceof EventResult r) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Hecho. He subido el evento al repo:\n")
+                    .append("• ").append(r.title()).append("\n")
+                    .append("• Inicio (UTC): ").append(r.startUtc()).append("\n");
+            if (r.subjectCreated()) {
+                sb.append("• Asignatura nueva creada: ").append(r.subjectName()).append("\n");
+            }
+            sb.append("\nAparecerá en el Calendario de PASS en la próxima sincronización.");
+            return sb.toString();
+        }
+        if (outcome instanceof SessionResult r) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Hecho. He planificado la sesión (sesión + evento de calendario):\n")
+                    .append("• Inicio (UTC): ").append(r.startUtc()).append("\n")
+                    .append("• Duración: ").append(r.plannedMin()).append(" min\n");
+            if (r.subjectCreated()) {
+                sb.append("• Asignatura nueva creada: ").append(r.subjectName()).append("\n");
+            }
+            sb.append("\nAparecerá en PASS (estudio y calendario) en la próxima sincronización.");
+            return sb.toString();
         }
         return "Hecho.";
     }
