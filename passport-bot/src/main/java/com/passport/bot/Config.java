@@ -27,10 +27,19 @@ public final class Config {
     public final String ollamaModel;
     public final ZoneId userZone;
     public final double confidenceThreshold;
+    /** Ruta a la carpeta del modelo Vosk. Vacío = STT (notas de voz) desactivado. */
+    public final String voskModelPath;
+    /** Tope de duración del audio de una nota de voz (segundos). */
+    public final int maxVoiceSeconds;
+    /** Tope de tamaño del audio crudo descargado (bytes). */
+    public final long maxVoiceBytes;
+    /** Binario de ffmpeg para decodificar el audio (por defecto, el del PATH). */
+    public final String ffmpegPath;
 
     private Config(String botToken, Set<Long> allowedChatIds, String syncRepoUrl, String githubClientId,
                    String githubPat, String gitUserName, String gitUserEmail, Path workDir, String ollamaUrl,
-                   String ollamaModel, ZoneId userZone, double confidenceThreshold) {
+                   String ollamaModel, ZoneId userZone, double confidenceThreshold,
+                   String voskModelPath, int maxVoiceSeconds, long maxVoiceBytes, String ffmpegPath) {
         this.botToken = botToken;
         this.allowedChatIds = allowedChatIds;
         this.syncRepoUrl = syncRepoUrl;
@@ -43,11 +52,20 @@ public final class Config {
         this.ollamaModel = ollamaModel;
         this.userZone = userZone;
         this.confidenceThreshold = confidenceThreshold;
+        this.voskModelPath = voskModelPath;
+        this.maxVoiceSeconds = maxVoiceSeconds;
+        this.maxVoiceBytes = maxVoiceBytes;
+        this.ffmpegPath = ffmpegPath;
     }
 
     /** {@code true} si hay PAT configurado (se usa en vez del Device Flow). */
     public boolean hasPat() {
         return githubPat != null && !githubPat.isBlank();
+    }
+
+    /** {@code true} si el STT (notas de voz) está configurado (hay modelo Vosk). */
+    public boolean sttEnabled() {
+        return voskModelPath != null && !voskModelPath.isBlank();
     }
 
     /**
@@ -79,8 +97,15 @@ public final class Config {
         ZoneId zone = ZoneId.of(optional(env, "USER_TIMEZONE", "Europe/Madrid"));
         double threshold = Double.parseDouble(optional(env, "CONFIDENCE_THRESHOLD", "0.6"));
 
+        // STT (notas de voz, Fase 5). Opcional: sin VOSK_MODEL_PATH el bot funciona igual,
+        // solo que las notas de voz quedan desactivadas.
+        String voskModelPath = optional(env, "VOSK_MODEL_PATH", "");
+        int maxVoiceSeconds = Integer.parseInt(optional(env, "MAX_VOICE_SECONDS", "120"));
+        long maxVoiceBytes = Long.parseLong(optional(env, "MAX_VOICE_BYTES", "10485760")); // 10 MiB
+        String ffmpegPath = optional(env, "FFMPEG_PATH", "ffmpeg");
+
         return new Config(token, ids, repo, clientId, hasPat ? pat.trim() : null, userName, userEmail, work,
-                ollamaUrl, ollamaModel, zone, threshold);
+                ollamaUrl, ollamaModel, zone, threshold, voskModelPath, maxVoiceSeconds, maxVoiceBytes, ffmpegPath);
     }
 
     private static Set<Long> parseChatIds(String raw) {

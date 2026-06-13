@@ -8,6 +8,7 @@ import com.passport.core.model.NoteIntent;
 import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
 import com.passport.core.repo.GitGateway;
+import com.passport.core.stt.Transcriber;
 import com.passport.core.service.EventResult;
 import com.passport.core.service.NoteResult;
 import com.passport.core.service.Outcome;
@@ -17,9 +18,12 @@ import com.passport.core.service.TaskResult;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.longpolling.util.LongPollingSingleThreadUpdateConsumer;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
+import org.telegram.telegrambots.meta.api.methods.GetFile;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
+import org.telegram.telegrambots.meta.api.objects.File;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.Voice;
 import org.telegram.telegrambots.meta.api.objects.message.Message;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
@@ -27,6 +31,11 @@ import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKe
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,16 +59,21 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
     private final IntentExtractor extractor;
     private final PassportService service;
     private final TelegramClient client;
+    /** Transcriptor de notas de voz; {@code null} si el STT está desactivado. */
+    private final Transcriber transcriber;
+    private final AudioDecoder decoder;
 
     /** Intenciones pendientes de confirmación, por chat. */
     private final Map<Long, Intent> pending = new ConcurrentHashMap<>();
 
-    public TelegramFrontend(Config cfg, IntentExtractor extractor, GitGateway git) {
+    public TelegramFrontend(Config cfg, IntentExtractor extractor, GitGateway git, Transcriber transcriber) {
         this.cfg = cfg;
         this.auth = new Authorization(cfg.allowedChatIds);
         this.extractor = extractor;
         this.service = new PassportService(git, cfg.userZone);
         this.client = new OkHttpTelegramClient(cfg.botToken);
+        this.transcriber = transcriber;
+        this.decoder = new AudioDecoder(cfg.ffmpegPath, cfg.maxVoiceSeconds, cfg.maxVoiceBytes);
     }
 
     @Override
@@ -69,6 +83,8 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
                 onCallback(update.getCallbackQuery());
             } else if (update.hasMessage() && update.getMessage().hasText()) {
                 onText(update.getMessage());
+            } else if (update.hasMessage() && update.getMessage().hasVoice()) {
+                onVoice(update.getMessage());
             }
         } catch (Exception e) {
             // No filtrar detalles internos al usuario (§8: errores sin stack traces).
@@ -93,6 +109,11 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
             return;
         }
 
+        handleUserText(chatId, text);
+    }
+
+    /** Tramo común: texto (escrito o transcrito de voz) → intención → confirmación humana. */
+    private void handleUserText(long chatId, String text) {
         Intent intent;
         try {
             intent = extractor.extract(text);
@@ -113,6 +134,85 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
 
         pending.put(chatId, intent);
         send(chatId, confirmationText(intent), confirmKeyboard());
+    }
+
+    /**
+     * Nota de voz: descarga el audio, lo transcribe en local con Vosk y mete el texto en el
+     * MISMO pipeline que el texto escrito. El audio es no confiable: se acota y se borra tras
+     * transcribir (§8.6), y se muestra la transcripción para que el usuario la revise.
+     */
+    private void onVoice(Message message) {
+        long chatId = message.getChatId();
+        if (!auth.isAllowed(chatId)) {
+            // Allowlist: la voz pasa por el MISMO control que el texto (§8.1), nunca se salta.
+            return;
+        }
+        if (transcriber == null) {
+            send(chatId, "Las notas de voz no están activadas. Escríbeme el texto y lo proceso igual.");
+            return;
+        }
+        Voice voice = message.getVoice();
+        // Topes con los metadatos ANTES de descargar nada.
+        if (voice.getDuration() != null && voice.getDuration() > cfg.maxVoiceSeconds) {
+            send(chatId, "El audio es muy largo (máximo " + cfg.maxVoiceSeconds + " s). Prueba a acortarlo.");
+            return;
+        }
+        if (voice.getFileSize() != null && voice.getFileSize() > cfg.maxVoiceBytes) {
+            send(chatId, "El audio es muy grande.");
+            return;
+        }
+
+        send(chatId, "Transcribiendo tu nota de voz…");
+        String text;
+        try {
+            byte[] pcm = downloadAndDecode(voice);
+            text = transcriber.transcribe(pcm);
+        } catch (Exception e) {
+            // Sin detalles internos al usuario (§8: errores sin stack traces).
+            System.err.println("Fallo STT: " + e.getMessage());
+            send(chatId, "No he podido transcribir el audio. Prueba a escribirlo o a repetirlo más claro.");
+            return;
+        }
+        if (text == null || text.isBlank()) {
+            send(chatId, "No he entendido nada en el audio. ¿Puedes repetirlo más claro?");
+            return;
+        }
+        send(chatId, "He entendido: «" + text + "»");
+        handleUserText(chatId, text);
+    }
+
+    /**
+     * Descarga el audio de Telegram a un temporal CONTROLADO por nosotros y lo decodifica a
+     * PCM. Borra el temporal pase lo que pase (§8.6).
+     */
+    private byte[] downloadAndDecode(Voice voice) throws Exception {
+        File tgFile = client.execute(GetFile.builder().fileId(voice.getFileId()).build());
+        if (tgFile.getFileSize() != null && tgFile.getFileSize() > cfg.maxVoiceBytes) {
+            throw new IOException("audio demasiado grande");
+        }
+        Path tmp = Files.createTempFile("passport-voice-", ".oga");
+        try (InputStream in = client.downloadFileAsStream(tgFile)) {
+            copyBounded(in, tmp, cfg.maxVoiceBytes);
+            return decoder.toPcm16(tmp);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    /** Copia acotada: corta si excede el tope aunque los metadatos de Telegram mientan. */
+    private static void copyBounded(InputStream in, Path dest, long maxBytes) throws IOException {
+        try (OutputStream out = Files.newOutputStream(dest)) {
+            byte[] chunk = new byte[8192];
+            long total = 0;
+            int n;
+            while ((n = in.read(chunk)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new IOException("el audio excede el límite (" + maxBytes + " bytes)");
+                }
+                out.write(chunk, 0, n);
+            }
+        }
     }
 
     private void onCallback(CallbackQuery query) {

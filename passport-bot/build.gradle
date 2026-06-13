@@ -20,6 +20,11 @@ dependencies {
     // JNA: acceso a DPAPI de Windows (Crypt32) para cifrar el token en reposo.
     implementation 'net.java.dev.jna:jna-platform:5.14.0'
 
+    // STT on-device (Fase 5): Vosk (Kaldi). El jar empaqueta los binarios nativos
+    // (vía JNA) para win/linux/mac. El MISMO motor se reutiliza on-device en Android
+    // (artefacto vosk-android) en la Fase 6. Modelo español descargado out-of-band.
+    implementation 'com.alphacephei:vosk:0.3.45'
+
     testImplementation platform('org.junit:junit-bom:5.11.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
