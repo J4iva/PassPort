@@ -23,7 +23,7 @@ public final class Validation {
         requireUuid(s.id(), "subject.id");
         requireNonBlank(s.name(), "subject.name");
         requireIso(s.updatedAt(), "subject.updated_at");
-        checkSize(s.toJson().toString(), "subject " + s.id());
+        checkContentSize(s.toJson().toString(), "subject " + s.id());
     }
 
     /** Valida un evento/tarea. */
@@ -38,7 +38,7 @@ public final class Validation {
         if (e.subjectId() != null && !e.subjectId().isBlank()) {
             requireUuid(e.subjectId(), "event.subject_id");
         }
-        checkSize(e.toJson().toString(), "event " + e.id());
+        checkContentSize(e.toJson().toString(), "event " + e.id());
     }
 
     /** Comprueba que un UUID destinado a ser nombre de fichero es válido. */
@@ -60,8 +60,9 @@ public final class Validation {
         }
     }
 
-    private static void checkSize(String json, String what) {
-        int bytes = json.getBytes(StandardCharsets.UTF_8).length;
+    /** Comprueba que un contenido (JSON o Markdown) no supera 256 KiB. */
+    public static void checkContentSize(String content, String what) {
+        int bytes = content.getBytes(StandardCharsets.UTF_8).length;
         if (bytes > MAX_FILE_BYTES) {
             throw new ValidationException(what + " supera 256 KiB (" + bytes + " bytes); PASS lo ignoraría");
         }

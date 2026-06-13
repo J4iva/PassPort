@@ -1,9 +1,8 @@
 package com.passport.core.service;
 
 import com.passport.core.model.EventRecord;
-import com.passport.core.model.Intent;
-import com.passport.core.model.IntentType;
 import com.passport.core.model.SubjectRecord;
+import com.passport.core.model.TaskIntent;
 import com.passport.core.repo.GitException;
 import com.passport.core.repo.GitGateway;
 import com.passport.core.repo.RepoWriter;
@@ -18,11 +17,11 @@ import java.time.ZoneId;
 import java.util.Optional;
 
 /**
- * Orquesta el caso F1: crear una tarea en PASS a partir de una {@link Intent} ya
- * confirmada por el usuario. Sigue el orden git de §7 del doc.
+ * Orquesta el caso de crear una tarea en PASS a partir de un {@link TaskIntent} ya
+ * confirmado por el usuario. Sigue el orden git de §7 del doc.
  *
  * <p>Importante: la confirmación humana (§8.3) ocurre en el frontend ANTES de
- * llamar a {@link #createTask(Intent)}. Este método ya asume "sí, hazlo".
+ * llamar a {@link #createTask(TaskIntent)}. Este método ya asume "sí, hazlo".
  */
 public final class TaskWriter {
 
@@ -46,10 +45,7 @@ public final class TaskWriter {
      * @throws ValidationException si la intención no es una tarea válida (p. ej. sin asignatura).
      * @throws GitException        si falla alguna operación git.
      */
-    public TaskResult createTask(Intent intent) throws GitException {
-        if (intent.type() != IntentType.TASK) {
-            throw new ValidationException("Esta versión solo crea tareas; recibido: " + intent.type());
-        }
+    public TaskResult createTask(TaskIntent intent) throws GitException {
         if (!intent.hasSubject()) {
             // §6.2: una tarea DEBE llevar asignatura. No adivinamos una.
             throw new ValidationException("La tarea necesita una asignatura y no se indicó ninguna");

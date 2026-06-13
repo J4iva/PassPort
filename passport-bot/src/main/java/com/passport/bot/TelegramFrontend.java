@@ -3,9 +3,13 @@ package com.passport.bot;
 import com.passport.core.intent.IntentException;
 import com.passport.core.intent.IntentExtractor;
 import com.passport.core.model.Intent;
+import com.passport.core.model.NoteIntent;
+import com.passport.core.model.TaskIntent;
 import com.passport.core.repo.GitGateway;
+import com.passport.core.service.NoteResult;
+import com.passport.core.service.Outcome;
+import com.passport.core.service.PassportService;
 import com.passport.core.service.TaskResult;
-import com.passport.core.service.TaskWriter;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.longpolling.util.LongPollingSingleThreadUpdateConsumer;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
@@ -39,7 +43,7 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
     private final Config cfg;
     private final Authorization auth;
     private final IntentExtractor extractor;
-    private final TaskWriter taskWriter;
+    private final PassportService service;
     private final TelegramClient client;
 
     /** Intenciones pendientes de confirmación, por chat. */
@@ -49,7 +53,7 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
         this.cfg = cfg;
         this.auth = new Authorization(cfg.allowedChatIds);
         this.extractor = extractor;
-        this.taskWriter = new TaskWriter(git, cfg.userZone);
+        this.service = new PassportService(git, cfg.userZone);
         this.client = new OkHttpTelegramClient(cfg.botToken);
     }
 
@@ -75,8 +79,10 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
         }
         String text = message.getText().strip();
         if (text.equals("/start") || text.equals("/help")) {
-            send(chatId, "Hola. Escríbeme una tarea con su asignatura y fecha, p. ej.:\n"
-                    + "\"Entregar la práctica 3 de Cálculo el viernes que viene\".");
+            send(chatId, "Hola. Puedo crear dos cosas en PASS:\n"
+                    + "• Tarea: \"Entregar la práctica 3 de Cálculo el viernes que viene\".\n"
+                    + "• Nota: \"Apunta para Cálculo: la integral por partes es ∫u dv = uv − ∫v du\".\n"
+                    + "Escríbeme y te pediré confirmación antes de guardar.");
             return;
         }
 
@@ -89,11 +95,11 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
         }
 
         if (intent.confidence() < cfg.confidenceThreshold) {
-            send(chatId, "No estoy seguro de haberlo entendido bien. ¿Puedes reformularlo con la "
-                    + "asignatura y la fecha más claras?");
+            send(chatId, "No estoy seguro de haberlo entendido bien. ¿Puedes reformularlo más claro?");
             return;
         }
-        if (!intent.hasSubject()) {
+        // Solo las tareas exigen asignatura (§6.2); las notas pueden no llevarla.
+        if (intent instanceof TaskIntent task && !task.hasSubject()) {
             send(chatId, "¿De qué asignatura es la tarea? Inclúyela en el mensaje, por favor.");
             return;
         }
@@ -121,31 +127,55 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
             return;
         }
         try {
-            TaskResult r = taskWriter.createTask(intent);
-            send(chatId, resultText(r));
+            Outcome outcome = service.apply(intent);
+            send(chatId, resultText(outcome));
         } catch (Exception e) {
-            send(chatId, "No he podido crear la tarea: " + e.getMessage());
+            send(chatId, "No he podido guardarlo: " + e.getMessage());
         }
     }
 
     private String confirmationText(Intent intent) {
-        return "Voy a crear esta tarea:\n\n"
-                + "• Tarea: " + intent.title() + "\n"
-                + "• Asignatura: " + intent.subjectName() + "\n"
-                + "• Entrega: " + HUMAN.format(intent.dueLocal()) + "\n\n"
-                + "¿Lo confirmas?";
+        if (intent instanceof TaskIntent task) {
+            return "Voy a crear esta TAREA:\n\n"
+                    + "• Tarea: " + task.title() + "\n"
+                    + "• Asignatura: " + task.subjectName() + "\n"
+                    + "• Entrega: " + HUMAN.format(task.dueLocal()) + "\n\n"
+                    + "¿Lo confirmas?";
+        }
+        if (intent instanceof NoteIntent note) {
+            return "Voy a crear esta NOTA:\n\n"
+                    + "• Tema: " + note.topic() + "\n"
+                    + "• Asignatura: " + (note.hasSubject() ? note.subjectName() : "(ninguna)") + "\n"
+                    + "• Apuntes:\n" + preview(note.body()) + "\n\n"
+                    + "¿Lo confirmas?";
+        }
+        return "¿Lo confirmas?";
     }
 
-    private String resultText(TaskResult r) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Hecho. He subido la tarea al repo:\n")
-                .append("• ").append(r.title()).append("\n")
-                .append("• Entrega (UTC): ").append(r.dueUtc()).append("\n");
-        if (r.subjectCreated()) {
-            sb.append("• Asignatura nueva creada: ").append(r.subjectName()).append("\n");
+    private String resultText(Outcome outcome) {
+        if (outcome instanceof TaskResult r) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Hecho. He subido la tarea al repo:\n")
+                    .append("• ").append(r.title()).append("\n")
+                    .append("• Entrega (UTC): ").append(r.dueUtc()).append("\n");
+            if (r.subjectCreated()) {
+                sb.append("• Asignatura nueva creada: ").append(r.subjectName()).append("\n");
+            }
+            sb.append("\nAparecerá en PASS en su próxima sincronización.");
+            return sb.toString();
         }
-        sb.append("\nAparecerá en PASS en su próxima sincronización.");
-        return sb.toString();
+        if (outcome instanceof NoteResult r) {
+            return "Hecho. He subido la nota al repo:\n"
+                    + "• " + r.relativePath() + "\n\n"
+                    + "Aparecerá en PASS (y en tu vault de Obsidian) en la próxima sincronización.";
+        }
+        return "Hecho.";
+    }
+
+    /** Recorta el cuerpo para la vista previa de confirmación. */
+    private static String preview(String body) {
+        String clean = body.strip();
+        return clean.length() > 280 ? clean.substring(0, 280).strip() + "…" : clean;
     }
 
     private static InlineKeyboardMarkup confirmKeyboard() {

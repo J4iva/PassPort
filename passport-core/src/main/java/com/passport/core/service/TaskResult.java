@@ -15,5 +15,5 @@ public record TaskResult(
         String title,
         String subjectName,
         boolean subjectCreated,
-        String dueUtc) {
+        String dueUtc) implements Outcome {
 }

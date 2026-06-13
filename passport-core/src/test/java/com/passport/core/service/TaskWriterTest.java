@@ -2,8 +2,7 @@ package com.passport.core.service;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.passport.core.model.Intent;
-import com.passport.core.model.IntentType;
+import com.passport.core.model.TaskIntent;
 import com.passport.core.util.ValidationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,9 +23,8 @@ class TaskWriterTest {
 
     private static final ZoneId MADRID = ZoneId.of("Europe/Madrid");
 
-    private Intent taskIntent(String title, String subject) {
-        return new Intent(IntentType.TASK, title, subject,
-                LocalDateTime.of(2026, 6, 20, 22, 0), 0.95);
+    private TaskIntent taskIntent(String title, String subject) {
+        return new TaskIntent(title, subject, LocalDateTime.of(2026, 6, 20, 22, 0), 0.95);
     }
 
     @Test
@@ -77,14 +75,6 @@ class TaskWriterTest {
         TaskWriter writer = new TaskWriter(new FakeGitGateway(repo), MADRID);
         assertThrows(ValidationException.class,
                 () -> writer.createTask(taskIntent("Sin asignatura", null)));
-    }
-
-    @Test
-    void rejectsNonTaskIntent(@TempDir Path repo) {
-        TaskWriter writer = new TaskWriter(new FakeGitGateway(repo), MADRID);
-        Intent note = new Intent(IntentType.NOTE, "x", "Cálculo",
-                LocalDateTime.of(2026, 6, 20, 22, 0), 0.9);
-        assertThrows(ValidationException.class, () -> writer.createTask(note));
     }
 
     private static JsonObject readJson(Path p) throws IOException {

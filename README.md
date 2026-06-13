@@ -1,7 +1,7 @@
 # PassPort
 
-Conector que convierte texto en lenguaje natural en **tareas** de [PASS](../Pass) a través
-del repo de sync de GitHub. Empieza como **bot de Telegram** (Fase 1, solo tareas) y
+Conector que convierte texto en lenguaje natural en **tareas** y **notas de clase** de
+[PASS](../Pass) a través del repo de sync de GitHub. Empieza como **bot de Telegram** y
 apunta a una **app móvil** propia con un LLM pequeño (**Gemma**) on-device.
 
 Lee `passport-integration.md` para el contrato exacto del formato del repo (es la fuente
@@ -54,6 +54,8 @@ Calendario y en la vista de tareas.
 
 ## Estado
 
-- ✅ Fase 1: núcleo + bot de Telegram, **solo tareas**, solo texto.
-- ⏳ Próximo: notas/eventos/sesiones, audio (STT), y app Android con Gemma on-device
-  reutilizando `passport-core`.
+- ✅ Fase 1: núcleo + bot de Telegram, **tareas**, solo texto, auth Device Flow.
+- ✅ Fase 2: **notas de clase** (`notes/*.md`) + **router de intención** (el LLM clasifica
+  tarea/nota; confirmación humana antes de escribir).
+- ⏳ Próximo: eventos y sesiones, resolutor de fechas determinista, audio (STT), y app
+  Android con Gemma on-device reutilizando `passport-core`.

@@ -5,7 +5,8 @@ import com.google.gson.JsonParser;
 import com.passport.core.intent.IntentException;
 import com.passport.core.intent.IntentExtractor;
 import com.passport.core.model.Intent;
-import com.passport.core.model.IntentType;
+import com.passport.core.model.NoteIntent;
+import com.passport.core.model.TaskIntent;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -57,20 +58,32 @@ public final class OllamaIntentExtractor implements IntentExtractor {
     private String buildPrompt(String userText) {
         LocalDate today = LocalDate.now(zone);
         String weekday = today.getDayOfWeek().getDisplayName(TextStyle.FULL, ES);
-        // Prompt cerrado: una sola tarea, salida JSON, sin texto extra.
+        // Prompt cerrado: clasifica tarea/nota y devuelve SOLO un objeto JSON, sin texto extra.
         return """
-                Eres un extractor para una app de estudio. Conviertes el mensaje del usuario en
-                UNA tarea (entrega/deadline) y devuelves SOLO un objeto JSON, sin texto adicional.
+                Eres un asistente para una app de estudio. Clasifica el mensaje del usuario y
+                devuelve SOLO un objeto JSON, sin texto adicional.
 
                 Hoy es %s (%s), zona horaria del usuario: %s.
-                Resuelve fechas relativas ("mañana", "el viernes que viene") a una fecha concreta.
 
-                Esquema EXACTO (no añadas otras claves):
+                Elige "type":
+                - "task": algo que hay que ENTREGAR o HACER para una fecha (deadline, entrega, examen).
+                - "note": CONTENIDO para recordar o estudiar (apuntes, explicaciones, ideas de clase).
+
+                Si es "task", usa EXACTAMENTE este esquema:
                 {
                   "type": "task",
                   "title": "texto corto de la tarea, sin la asignatura",
                   "subject": "nombre de la asignatura o null si no se menciona",
                   "due": "fecha y hora local en formato YYYY-MM-DDTHH:MM, o YYYY-MM-DD si no hay hora",
+                  "confidence": numero entre 0 y 1
+                }
+
+                Si es "note", usa EXACTAMENTE este esquema:
+                {
+                  "type": "note",
+                  "topic": "tema corto de la nota",
+                  "subject": "nombre de la asignatura o null si no se menciona",
+                  "body": "los apuntes organizados y limpios en Markdown; NO inventes ni omitas informacion",
                   "confidence": numero entre 0 y 1
                 }
 
@@ -122,9 +135,16 @@ public final class OllamaIntentExtractor implements IntentExtractor {
 
     private Intent toIntent(JsonObject o) throws IntentException {
         String type = optString(o, "type");
-        if (type == null || !type.equalsIgnoreCase("task")) {
-            throw new IntentException("Por ahora solo se admiten tareas (type=task)");
+        if ("task".equalsIgnoreCase(type)) {
+            return toTask(o);
         }
+        if ("note".equalsIgnoreCase(type)) {
+            return toNote(o);
+        }
+        throw new IntentException("No pude clasificar el mensaje (esperaba una tarea o una nota)");
+    }
+
+    private TaskIntent toTask(JsonObject o) throws IntentException {
         String title = optString(o, "title");
         if (title == null || title.isBlank()) {
             throw new IntentException("No se identificó el título de la tarea");
@@ -134,9 +154,25 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         if (due == null) {
             throw new IntentException("No se identificó la fecha de entrega");
         }
-        double confidence = o.has("confidence") && o.get("confidence").isJsonPrimitive()
+        return new TaskIntent(title.strip(), subject, due, confidence(o));
+    }
+
+    private NoteIntent toNote(JsonObject o) throws IntentException {
+        String topic = optString(o, "topic");
+        if (topic == null || topic.isBlank()) {
+            throw new IntentException("No se identificó el tema de la nota");
+        }
+        String body = optString(o, "body");
+        if (body == null || body.isBlank()) {
+            throw new IntentException("No se identificó el contenido de la nota");
+        }
+        String subject = optString(o, "subject");
+        return new NoteIntent(topic.strip(), subject, body.strip(), confidence(o));
+    }
+
+    private static double confidence(JsonObject o) {
+        return o.has("confidence") && o.get("confidence").isJsonPrimitive()
                 ? clamp(o.get("confidence").getAsDouble()) : 0.0;
-        return new Intent(IntentType.TASK, title.strip(), subject, due, confidence);
     }
 
     private static String optString(JsonObject o, String key) {

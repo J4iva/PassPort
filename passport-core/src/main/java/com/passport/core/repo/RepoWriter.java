@@ -3,6 +3,7 @@ package com.passport.core.repo;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.passport.core.model.EventRecord;
+import com.passport.core.model.NoteRecord;
 import com.passport.core.model.SubjectRecord;
 import com.passport.core.util.Validation;
 
@@ -36,6 +37,37 @@ public final class RepoWriter {
     public Path writeEvent(Path workTree, EventRecord event) throws IOException {
         Validation.checkEvent(event);
         return write(workTree.resolve("data").resolve("events"), event.id(), event.toJson().toString());
+    }
+
+    /**
+     * Valida y escribe {@code notes/<stem>.md}. El nombre lo deriva el código del propio
+     * registro (fecha + asignatura/tema saneados), nunca de texto crudo del LLM. Si el
+     * nombre ya existe, añade un sufijo ` (2)`, ` (3)`… (§6.1), de modo que el espejo
+     * aditivo de notas de PASS nunca pisa una nota previa.
+     */
+    public Path writeNote(Path workTree, NoteRecord note) throws IOException {
+        String markdown = note.toMarkdown();
+        Validation.checkContentSize(markdown, "nota \"" + note.topic() + "\"");
+        Path dir = workTree.resolve("notes");
+        Files.createDirectories(dir);
+        Path file = uniqueFile(dir, note.fileStem());
+        // Defensa en profundidad: el stem está saneado (sin separadores), pero re-confirmamos.
+        if (!file.normalize().startsWith(dir.normalize())) {
+            throw new IllegalStateException("Ruta de nota fuera de destino: " + file);
+        }
+        Files.writeString(file, markdown, StandardCharsets.UTF_8);
+        return file;
+    }
+
+    /** Primer nombre libre: {@code <stem>.md}, {@code <stem> (2).md}, {@code <stem> (3).md}… */
+    private static Path uniqueFile(Path dir, String stem) {
+        Path candidate = dir.resolve(stem + ".md");
+        int n = 2;
+        while (Files.exists(candidate)) {
+            candidate = dir.resolve(stem + " (" + n + ").md");
+            n++;
+        }
+        return candidate;
     }
 
     private Path write(Path dir, String id, String json) throws IOException {

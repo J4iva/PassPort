@@ -41,4 +41,16 @@ public final class Sanitize {
         }
         return input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", "-");
     }
+
+    /**
+     * Colapsa a una sola línea: elimina caracteres de control (incluidos saltos de línea)
+     * y espacios repetidos. Se usa para meter texto del usuario/LLM en el frontmatter YAML
+     * sin poder romperlo ni inyectar líneas (§8: saneo de entrada externa).
+     */
+    public static String oneLine(String input) {
+        if (input == null) {
+            return "";
+        }
+        return input.replaceAll("\\p{Cntrl}", " ").replaceAll("\\s+", " ").trim();
+    }
 }
