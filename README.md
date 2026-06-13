@@ -59,5 +59,7 @@ Calendario y en la vista de tareas.
   el tipo; confirmación humana antes de escribir).
 - ✅ Fase 3: **eventos de calendario** y **sesiones de estudio** (sesión + evento enlazado).
   PassPort cubre ya los 4 tipos del doc (tarea/evento/nota/sesión).
-- ⏳ Próximo: resolutor de fechas determinista, audio (STT), y app Android con Gemma
-  on-device reutilizando `passport-core`. Ver `roadmap.md`.
+- ✅ Fase 4: **notas redactadas por IA** (marcadas como tal) + **resolutor de fechas
+  determinista** (prioritario sobre el LLM, con fallback a la IA y a la confirmación).
+- ⏳ Próximo: voz a texto (STT) y app Android con Gemma on-device reutilizando
+  `passport-core`. Ver `roadmap.md`.

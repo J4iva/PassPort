@@ -150,7 +150,10 @@ public final class TelegramFrontend implements LongPollingSingleThreadUpdateCons
                     + "¿Lo confirmas?";
         }
         if (intent instanceof NoteIntent note) {
-            return "Voy a crear esta NOTA:\n\n"
+            String header = note.aiGenerated()
+                    ? "Voy a crear esta NOTA (redactada por IA — revísala bien):"
+                    : "Voy a crear esta NOTA:";
+            return header + "\n\n"
                     + "• Tema: " + note.topic() + "\n"
                     + "• Asignatura: " + (note.hasSubject() ? note.subjectName() : "(ninguna)") + "\n"
                     + "• Apuntes:\n" + preview(note.body()) + "\n\n"

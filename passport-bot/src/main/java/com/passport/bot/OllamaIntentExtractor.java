@@ -7,8 +7,11 @@ import com.passport.core.intent.IntentExtractor;
 import com.passport.core.model.EventIntent;
 import com.passport.core.model.Intent;
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.NoteMode;
 import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
+import com.passport.core.util.SpanishDateResolver;
+import com.passport.core.util.SpanishDateResolver.ResolvedDate;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,6 +24,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Extrae la intención con un LLM pequeño (Gemma) servido por Ollama en local.
@@ -37,6 +41,9 @@ public final class OllamaIntentExtractor implements IntentExtractor {
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
+    private static final DateTimeFormatter LLM_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
+    private static final DateTimeFormatter LLM_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
     private final String ollamaUrl;
     private final String model;
     private final ZoneId zone;
@@ -54,7 +61,7 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         }
         String raw = callOllama(buildPrompt(userText));
         JsonObject obj = parseModelJson(raw);
-        return toIntent(obj);
+        return toIntent(obj, userText);
     }
 
     private String buildPrompt(String userText) {
@@ -71,13 +78,16 @@ public final class OllamaIntentExtractor implements IntentExtractor {
                 - "task": algo que hay que ENTREGAR o HACER para una fecha (deadline, entrega).
                 - "event": algo que OCURRE a una hora (clase, reunión, examen, cita).
                 - "session": una SESIÓN de estudio/pomodoro que se quiere PLANIFICAR (con duración).
-                - "note": CONTENIDO para recordar o estudiar (apuntes, explicaciones, ideas).
+                - "note": CONTENIDO para recordar o estudiar. En notas, elige el modo:
+                    · mode="dictado": el usuario APORTA el contenido; tú solo lo limpias/organizas.
+                    · mode="elaborar": el usuario PIDE que TÚ redactes/expliques el tema ("hazme
+                      apuntes de…", "explícame X"); redacta los apuntes y lista dudas a verificar.
 
                 Usa EXACTAMENTE las claves del esquema del tipo elegido:
                 task:    {"type":"task","title":"...","subject":"... o null","due":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","confidence":0-1}
                 event:   {"type":"event","title":"...","subject":"... o null","start":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","end":"YYYY-MM-DDTHH:MM o null","confidence":0-1}
                 session: {"type":"session","subject":"... o null","topic":"... o null","start":"YYYY-MM-DDTHH:MM","planned_min":entero o null,"confidence":0-1}
-                note:    {"type":"note","topic":"...","subject":"... o null","body":"apuntes en Markdown; NO inventes ni omitas","confidence":0-1}
+                note:    {"type":"note","mode":"dictado|elaborar","topic":"...","subject":"... o null","body":"apuntes en Markdown","doubts":"(solo elaborar) puntos a verificar, o null","confidence":0-1}
 
                 Mensaje del usuario:
                 %s
@@ -125,31 +135,34 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         }
     }
 
-    private Intent toIntent(JsonObject o) throws IntentException {
+    private Intent toIntent(JsonObject o, String userText) throws IntentException {
         String type = optString(o, "type");
         if (type == null) {
             throw new IntentException("No pude clasificar el mensaje (falta el tipo)");
         }
         return switch (type.toLowerCase(Locale.ROOT)) {
-            case "task" -> toTask(o);
+            case "task" -> toTask(o, userText);
             case "note" -> toNote(o);
-            case "event" -> toEvent(o);
-            case "session" -> toSession(o);
+            case "event" -> toEvent(o, userText);
+            case "session" -> toSession(o, userText);
             default -> throw new IntentException("No pude clasificar el mensaje (tipo desconocido: " + type + ")");
         };
     }
 
-    private TaskIntent toTask(JsonObject o) throws IntentException {
+    private TaskIntent toTask(JsonObject o, String userText) throws IntentException {
         String title = optString(o, "title");
         if (title == null || title.isBlank()) {
             throw new IntentException("No se identificó el título de la tarea");
         }
-        String subject = optString(o, "subject");
-        LocalDateTime due = DueParser.parse(optString(o, "due"));
-        if (due == null) {
+        Anchor anchor = combineDate(userText, parseDate(optString(o, "due")));
+        if (anchor == null) {
             throw new IntentException("No se identificó la fecha de entrega");
         }
-        return new TaskIntent(title.strip(), subject, due, confidence(o));
+        // Una tarea sin hora vence al final del día (23:59 local).
+        LocalDateTime due = anchor.hasTime()
+                ? anchor.dateTime()
+                : anchor.dateTime().toLocalDate().atTime(23, 59);
+        return new TaskIntent(title.strip(), optString(o, "subject"), due, confidence(o));
     }
 
     private NoteIntent toNote(JsonObject o) throws IntentException {
@@ -161,32 +174,64 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         if (body == null || body.isBlank()) {
             throw new IntentException("No se identificó el contenido de la nota");
         }
-        String subject = optString(o, "subject");
-        return new NoteIntent(topic.strip(), subject, body.strip(), confidence(o));
+        return new NoteIntent(topic.strip(), optString(o, "subject"), body.strip(),
+                parseMode(optString(o, "mode")), optString(o, "doubts"), confidence(o));
     }
 
-    private EventIntent toEvent(JsonObject o) throws IntentException {
+    private EventIntent toEvent(JsonObject o, String userText) throws IntentException {
         String title = optString(o, "title");
         if (title == null || title.isBlank()) {
             throw new IntentException("No se identificó el título del evento");
         }
-        Parsed start = parseDate(optString(o, "start"));
-        if (start == null) {
+        Anchor anchor = combineDate(userText, parseDate(optString(o, "start")));
+        if (anchor == null) {
             throw new IntentException("No se identificó la fecha del evento");
         }
         Parsed endParsed = parseDate(optString(o, "end"));
         LocalDateTime end = endParsed != null ? endParsed.dateTime() : null;
-        boolean allDay = !start.hasTime();
-        return new EventIntent(title.strip(), optString(o, "subject"), start.dateTime(), end, allDay, confidence(o));
+        return new EventIntent(title.strip(), optString(o, "subject"),
+                anchor.dateTime(), end, !anchor.hasTime(), confidence(o));
     }
 
-    private SessionIntent toSession(JsonObject o) throws IntentException {
-        Parsed start = parseDate(optString(o, "start"));
-        if (start == null) {
+    private SessionIntent toSession(JsonObject o, String userText) throws IntentException {
+        Anchor anchor = combineDate(userText, parseDate(optString(o, "start")));
+        if (anchor == null) {
             throw new IntentException("No se identificó la hora de inicio de la sesión");
         }
         return new SessionIntent(optString(o, "subject"), optString(o, "topic"),
-                start.dateTime(), optInt(o, "planned_min"), confidence(o));
+                anchor.dateTime(), optInt(o, "planned_min"), confidence(o));
+    }
+
+    /**
+     * Combina la fecha del resolutor determinista (PRIORITARIA, arregla el bug de fechas del
+     * LLM) con la del LLM: usa la fecha del resolutor y, para la hora, la del resolutor si la
+     * trae, si no la del LLM, si no ninguna (día completo). Si el resolutor no detecta nada,
+     * cae a la fecha del LLM. Si ninguno da fecha, devuelve null (→ repregunta humana).
+     */
+    private Anchor combineDate(String userText, Parsed llm) {
+        Optional<ResolvedDate> det = SpanishDateResolver.resolve(userText, LocalDate.now(zone));
+        if (det.isPresent()) {
+            ResolvedDate r = det.get();
+            if (r.hasTime()) {
+                return new Anchor(r.dateTime(), true);
+            }
+            LocalDate date = r.dateTime().toLocalDate();
+            if (llm != null && llm.hasTime()) {
+                return new Anchor(date.atTime(llm.dateTime().toLocalTime()), true);
+            }
+            return new Anchor(date.atStartOfDay(), false);
+        }
+        return llm != null ? new Anchor(llm.dateTime(), llm.hasTime()) : null;
+    }
+
+    private record Anchor(LocalDateTime dateTime, boolean hasTime) {
+    }
+
+    private static NoteMode parseMode(String raw) {
+        if (raw != null && raw.trim().toLowerCase(Locale.ROOT).startsWith("elabor")) {
+            return NoteMode.ELABORATED;
+        }
+        return NoteMode.DICTATED;
     }
 
     private static double confidence(JsonObject o) {
@@ -217,9 +262,9 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         String s = raw.trim();
         try {
             if (s.length() > 10) {
-                return new Parsed(LocalDateTime.parse(s.substring(0, 16), DueParser.DATE_TIME), true);
+                return new Parsed(LocalDateTime.parse(s.substring(0, 16), LLM_DATE_TIME), true);
             }
-            return new Parsed(LocalDate.parse(s, DueParser.DATE).atStartOfDay(), false);
+            return new Parsed(LocalDate.parse(s, LLM_DATE).atStartOfDay(), false);
         } catch (Exception e) {
             return null;
         }
@@ -235,32 +280,5 @@ public final class OllamaIntentExtractor implements IntentExtractor {
 
     private static double clamp(double v) {
         return Math.max(0.0, Math.min(1.0, v));
-    }
-
-    /** Interpreta la fecha que devuelve el modelo (con o sin hora). */
-    static final class DueParser {
-        private static final DateTimeFormatter DATE_TIME =
-                DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
-        private static final DateTimeFormatter DATE =
-                DateTimeFormatter.ofPattern("yyyy-MM-dd");
-
-        private DueParser() {
-        }
-
-        static LocalDateTime parse(String raw) {
-            if (raw == null || raw.isBlank()) {
-                return null;
-            }
-            String s = raw.trim();
-            try {
-                if (s.length() > 10) {
-                    return LocalDateTime.parse(s.substring(0, 16), DATE_TIME);
-                }
-                // Solo fecha → la entrega vence al final del día (23:59 local).
-                return LocalDate.parse(s, DATE).atTime(23, 59);
-            } catch (Exception e) {
-                return null;
-            }
-        }
     }
 }

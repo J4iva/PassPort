@@ -62,7 +62,8 @@ public final class NoteWriter {
             repo.ensureManifest(wt);
 
             LocalDateTime now = LocalDateTime.now(clock);
-            NoteRecord note = new NoteRecord(now, intent.subjectName(), intent.topic(), intent.body());
+            NoteRecord note = new NoteRecord(now, intent.subjectName(), intent.topic(), intent.body(),
+                    intent.aiGenerated(), intent.doubts());
             Path written = repo.writeNote(wt, note);
 
             String relative = wt.relativize(written).toString().replace('\\', '/');

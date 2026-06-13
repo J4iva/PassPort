@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NoteRecordTest {
@@ -13,7 +14,7 @@ class NoteRecordTest {
 
     @Test
     void markdownWithSubjectMatchesPassFormat() {
-        NoteRecord n = new NoteRecord(WHEN, "Cálculo", "Integrales por partes", "Contenido de prueba.");
+        NoteRecord n = NoteRecord.dictated(WHEN, "Cálculo", "Integrales por partes", "Contenido de prueba.");
         String expected =
                 "---\n"
                 + "created: 2026-06-13T17:30:00\n"
@@ -32,7 +33,7 @@ class NoteRecordTest {
 
     @Test
     void markdownWithoutSubjectOmitsSubjectAndTag() {
-        NoteRecord n = new NoteRecord(WHEN, null, "Repaso general", "x");
+        NoteRecord n = NoteRecord.dictated(WHEN, null, "Repaso general", "x");
         String expected =
                 "---\n"
                 + "created: 2026-06-13T17:30:00\n"
@@ -50,16 +51,33 @@ class NoteRecordTest {
 
     @Test
     void sanitizesForbiddenCharsInFilename() {
-        NoteRecord n = new NoteRecord(WHEN, "Cálculo/Avanzado", "Tema: con? chars", "x");
+        NoteRecord n = NoteRecord.dictated(WHEN, "Cálculo/Avanzado", "Tema: con? chars", "x");
         assertEquals("2026-06-13 1730 - CálculoAvanzado - Tema con chars", n.fileStem());
     }
 
     @Test
     void frontmatterCannotBeBrokenByNewlines() {
-        NoteRecord n = new NoteRecord(WHEN, "Mate\nmáticas", "Tema\ncon salto", "cuerpo");
+        NoteRecord n = NoteRecord.dictated(WHEN, "Mate\nmáticas", "Tema\ncon salto", "cuerpo");
         String md = n.toMarkdown();
         // El salto de línea no debe poder romper el YAML ni el encabezado.
         assertTrue(md.contains("subject: Mate máticas\n"), md);
         assertTrue(md.contains("# Tema con salto\n"), md);
+    }
+
+    @Test
+    void aiNoteHasTagBannerAndFilledDoubts() {
+        NoteRecord n = new NoteRecord(WHEN, "Tecnología", "Puertas lógicas",
+                "Una puerta AND devuelve 1 si ambas entradas son 1.", true, "Verificar la tabla de XOR.");
+        String md = n.toMarkdown();
+        assertTrue(md.contains("tags: [pass, tecnología, ia-generada]"), md);
+        assertTrue(md.contains("> ⚠️ Borrador generado por IA"), md);
+        assertTrue(md.contains("## Dudas\n\nVerificar la tabla de XOR."), md);
+    }
+
+    @Test
+    void dictatedNoteHasNoAiMarks() {
+        String md = NoteRecord.dictated(WHEN, "Cálculo", "Tema", "x").toMarkdown();
+        assertFalse(md.contains("ia-generada"), md);
+        assertFalse(md.contains("Borrador generado por IA"), md);
     }
 }

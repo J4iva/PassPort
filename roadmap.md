@@ -27,24 +27,30 @@ fichero es la fuente persistente del roadmap. El **contrato del formato** del re
   50 min por defecto.
 - Con esto PassPort cubre los **4 tipos** que escribe (§10 del doc).
 
+## ⏳ Fase 4 — Notas redactadas por IA + fechas deterministas (siguiente)
+- **Notas redactadas por IA (modo "elaborar")**: además del modo *dictado* actual (el modelo
+  solo limpia/estructura lo que dictas), un modo donde el LLM **redacta** los apuntes de un
+  tema desde su conocimiento. Mismo pipeline; `NoteIntent` gana un campo `mode`.
+  - **Con el MISMO modelo pequeño** (`gemma2:2b`): por ahora NO se usa un modelo más potente
+    (gemma2:2b ya es pesado para algunos dispositivos, de cara al on-device). Como es poco
+    fiable como fuente de conocimiento, es **obligatorio marcar la nota como IA**: tag
+    `ia-generada` + banner "⚠️ Borrador IA, revisar" + el modelo rellena `## Dudas`. La
+    **confirmación humana** sigue siendo la red de seguridad.
+- **Resolutor de fechas determinista**: parsea en código las fechas en español (relativas y
+  absolutas) y **tiene prioridad** sobre la fecha del LLM; *fallback* a la del LLM si no
+  detecta nada, y a la confirmación humana si no hay fecha. Arregla el bug de fechas mal
+  calculadas (tareas, eventos y sesiones).
+
+## ⏳ Fase 5 — Voz a texto (STT) — POR DETERMINAR
+- Aceptar **notas de voz**: transcribir el audio a texto (STT) y meterlo en el mismo pipeline
+  de intención. Motor de STT, on-device vs servidor, idiomas, límites de tamaño/duración del
+  audio y borrado tras transcribir... **están por determinar**.
+
+## ⏳ Fase 6 — App propia (Android) — POR DETERMINAR
+- App móvil (Android primero) que reutilice `passport-core`, con el LLM pequeño **on-device**
+  y commit/push al repo desde el móvil. Estructura, funcionamiento, UI y modelo concretos
+  **están por determinar**; se planificará en su momento.
+
 ## Backlog (sin orden fijo)
-- **Resolutor de fechas determinista**: arreglar el cálculo de fechas relativas de tareas
-  ("viernes que viene"), hoy delegado en el LLM y poco fiable.
-- **Notas elaboradas por IA (modo "elaborar")**: hoy las notas funcionan en modo "dictado"
-  (el modelo solo limpia/estructura lo que dices; la información la pones tú). El nuevo modo
-  haría que el LLM **redacte** los apuntes de un tema desde su propio conocimiento. Encaja
-  casi sin fricción: mismo pipeline (clasificar → generar `body` → confirmar → `notes/*.md`),
-  solo cambia el prompt y un campo `mode: "dictado" | "elaborar"` en `NoteIntent` (o que el
-  router detecte frases como "hazme un resumen de…").
-  - **Caveat (serio para apuntes de estudio)**: `gemma2:2b` es muy pequeño y poco fiable como
-    *fuente de conocimiento* — puede alucinar o meter errores sutiles. Aceptable para temas
-    universales y bien establecidos; arriesgado cuanto más nicho sea el tema.
-  - **Mitigaciones**: usar un modelo más capaz **solo** para este modo (Gemma 7–9B / Qwen
-    local, o un modelo grande vía API si algún día se acepta nube); **marcar la nota como
-    IA-generada** (tag en frontmatter, p. ej. `ia-generada`, o aviso "⚠️ borrador IA, revisar"
-    al inicio del cuerpo); aprovechar la sección `## Dudas` para que el modelo liste lo que
-    conviene contrastar. La **confirmación humana** que ya existe es la red de seguridad.
-- **Audio / STT**: aceptar notas de voz además de texto.
-- **App Android** con Gemma **on-device** (MediaPipe / AI Edge), reutilizando `passport-core`.
 - **Edición/borrado** de elementos (tombstones, §5.5).
 - **Multi-usuario** (auth por `chat_id`) si se abre a más gente.

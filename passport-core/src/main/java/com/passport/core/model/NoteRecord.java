@@ -10,24 +10,33 @@ import java.time.format.DateTimeFormatter;
  * frontmatter + cuerpo. Réplica del formato que escribe PASS (verificado contra
  * {@code core/src/notes/VaultService.cpp}).
  *
- * <p>Importante: las fechas de una nota van en hora LOCAL (no UTC), a diferencia de los
- * registros de {@code data/}. La nota referencia la asignatura por NOMBRE, no por id.
+ * <p>Las fechas van en hora LOCAL (no UTC). La nota referencia la asignatura por NOMBRE.
+ * Si la redactó la IA ({@code aiGenerated}), se marca con tag {@code ia-generada}, un banner
+ * de aviso y la sección {@code ## Dudas} con lo que conviene contrastar.
  *
  * @param created     fecha/hora de creación, en hora local del usuario.
  * @param subjectName nombre de la asignatura, o {@code null}/vacío si no tiene.
- * @param topic       tema (va en el nombre de fichero y en el encabezado).
+ * @param topic       tema (encabezado y nombre de fichero).
  * @param body        cuerpo en Markdown (apuntes).
+ * @param aiGenerated {@code true} si el contenido lo redactó la IA → se marca y avisa.
+ * @param doubts      dudas/puntos a verificar (modo IA); van en {@code ## Dudas}. Opcional.
  */
 public record NoteRecord(
         LocalDateTime created,
         String subjectName,
         String topic,
-        String body) {
+        String body,
+        boolean aiGenerated,
+        String doubts) {
 
-    // Hora local, NO UTC: nombre de fichero, frontmatter ISO sin Z, y línea humana.
     private static final DateTimeFormatter FILE_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm");
     private static final DateTimeFormatter CREATED_ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
     private static final DateTimeFormatter HUMAN = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+
+    /** Nota dictada por el usuario (sin marcas de IA). */
+    public static NoteRecord dictated(LocalDateTime created, String subjectName, String topic, String body) {
+        return new NoteRecord(created, subjectName, topic, body, false, null);
+    }
 
     public boolean hasSubject() {
         return subjectName != null && !subjectName.isBlank();
@@ -36,7 +45,6 @@ public record NoteRecord(
     /**
      * Nombre de fichero (sin extensión ni sufijo de colisión):
      * {@code YYYY-MM-DD HHmm - <Asignatura> - <Tema>} (sin asignatura: {@code ... - <Tema>}).
-     * Asignatura y tema se sanean con la regla de §6.1 ({@link Sanitize#forFilename}).
      */
     public String fileStem() {
         String date = FILE_DATE.format(created);
@@ -47,7 +55,7 @@ public record NoteRecord(
         return date + " - " + topicSan;
     }
 
-    /** Renderiza el fichero Markdown completo (frontmatter + cuerpo) exacto de §6.1. */
+    /** Renderiza el fichero Markdown completo (frontmatter + cuerpo). */
     public String toMarkdown() {
         StringBuilder sb = new StringBuilder();
         sb.append("---\n");
@@ -55,12 +63,13 @@ public record NoteRecord(
         sb.append("app: pass\n");
         if (hasSubject()) {
             sb.append("subject: ").append(Sanitize.oneLine(subjectName)).append('\n');
-            sb.append("tags: [pass, ").append(Sanitize.toTag(subjectName)).append("]\n");
-        } else {
-            sb.append("tags: [pass]\n");
         }
+        sb.append("tags: [").append(tags()).append("]\n");
         sb.append("---\n\n");
         sb.append("# ").append(Sanitize.oneLine(topic)).append("\n\n");
+        if (aiGenerated) {
+            sb.append("> ⚠️ Borrador generado por IA — revisar antes de fiarte.\n\n");
+        }
         if (hasSubject()) {
             sb.append("> Asignatura: ").append(Sanitize.oneLine(subjectName))
                     .append(" · Creada: ").append(HUMAN.format(created)).append("\n\n");
@@ -70,6 +79,21 @@ public record NoteRecord(
         sb.append("## Apuntes\n\n");
         sb.append(body == null ? "" : body.strip()).append("\n\n");
         sb.append("## Dudas\n");
+        if (doubts != null && !doubts.isBlank()) {
+            sb.append('\n').append(doubts.strip()).append('\n');
+        }
         return sb.toString();
+    }
+
+    /** Lista de tags: {@code pass}, el de la asignatura (si hay) y {@code ia-generada} (si IA). */
+    private String tags() {
+        StringBuilder t = new StringBuilder("pass");
+        if (hasSubject()) {
+            t.append(", ").append(Sanitize.toTag(subjectName));
+        }
+        if (aiGenerated) {
+            t.append(", ia-generada");
+        }
+        return t.toString();
     }
 }

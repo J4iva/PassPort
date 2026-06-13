@@ -31,8 +31,8 @@ PassPort/
 ├── settings.gradle, build.gradle, gradlew[.bat]
 ├── passport-core/                # NÚCLEO PORTABLE (reutilizable en la futura app Android)
 │   └── src/main/java/com/passport/core/
-│       ├── model/    Intent(sellado)→Task/Note/Event/SessionIntent; Event/Subject/Note/SessionRecord
-│       ├── util/     Uuids, IsoUtc, Sanitize, Validation(+Exception)
+│       ├── model/    Intent(sellado)→Task/Note/Event/SessionIntent; *Record; NoteMode
+│       ├── util/     Uuids, IsoUtc, Sanitize, Validation(+Exception), SpanishDateResolver
 │       ├── repo/     GitGateway(interfaz), RepoWriter, SubjectResolver(resolveOrCreate), Manifest
 │       ├── intent/   IntentExtractor(interfaz), IntentException
 │       └── service/  PassportService(router); Task/Note/Event/SessionWriter; Outcome→*Result
@@ -67,6 +67,14 @@ PassPort/
   eventos/sesiones es incremental. La clasificación se cubre con la **confirmación humana**,
   que muestra el TIPO antes de escribir. Las **notas** referencian la asignatura por
   **nombre** (no por id), así que no tocan `data/subjects/`.
+- **Fechas deterministas con prioridad sobre el LLM**: `SpanishDateResolver` (en el núcleo,
+  portable) resuelve fechas relativas/absolutas en español; el extractor le da prioridad y
+  cae a la fecha del LLM si no detecta nada, y a la confirmación humana si no hay fecha.
+  Arregla el cálculo poco fiable de fechas del modelo pequeño.
+- **Notas redactadas por IA, marcadas como tal**: modo "elaborar" con el **mismo modelo
+  pequeño** (no uno más potente, por el objetivo on-device); por su poca fiabilidad como
+  fuente de conocimiento se marca la nota (`ia-generada` + banner + `## Dudas`) y la
+  confirmación humana es la red de seguridad.
 - **Gemma vía Ollama en Fase 1**: forma más simple de correr un LLM local en Java sin
   bindings nativos. Open source y local = privacidad.
 - **Auth de GitHub por OAuth Device Flow** (no PAT manual): el usuario autoriza con un

@@ -1,6 +1,7 @@
 package com.passport.core.service;
 
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.NoteMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,7 +24,7 @@ class NoteWriterTest {
             LocalDateTime.of(2026, 6, 13, 17, 30).atZone(MADRID).toInstant(), MADRID);
 
     private NoteIntent note(String topic, String subject, String body) {
-        return new NoteIntent(topic, subject, body, 0.9);
+        return new NoteIntent(topic, subject, body, NoteMode.DICTATED, null, 0.9);
     }
 
     @Test

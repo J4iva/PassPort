@@ -2,6 +2,7 @@ package com.passport.core.service;
 
 import com.passport.core.model.EventIntent;
 import com.passport.core.model.NoteIntent;
+import com.passport.core.model.NoteMode;
 import com.passport.core.model.SessionIntent;
 import com.passport.core.model.TaskIntent;
 import org.junit.jupiter.api.Test;
@@ -34,7 +35,7 @@ class PassportServiceTest {
     @Test
     void routesNoteIntentToNoteFileWithoutSubjects(@TempDir Path repo) throws Exception {
         PassportService svc = new PassportService(new FakeGitGateway(repo), MADRID);
-        Outcome o = svc.apply(new NoteIntent("Tema", "Cálculo", "apunte", 0.9));
+        Outcome o = svc.apply(new NoteIntent("Tema", "Cálculo", "apunte", NoteMode.DICTATED, null, 0.9));
 
         assertInstanceOf(NoteResult.class, o);
         assertTrue(hasFile(repo.resolve("notes"), ".md"));
