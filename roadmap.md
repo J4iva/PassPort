@@ -30,6 +30,20 @@ fichero es la fuente persistente del roadmap. El **contrato del formato** del re
 ## Backlog (sin orden fijo)
 - **Resolutor de fechas determinista**: arreglar el cálculo de fechas relativas de tareas
   ("viernes que viene"), hoy delegado en el LLM y poco fiable.
+- **Notas elaboradas por IA (modo "elaborar")**: hoy las notas funcionan en modo "dictado"
+  (el modelo solo limpia/estructura lo que dices; la información la pones tú). El nuevo modo
+  haría que el LLM **redacte** los apuntes de un tema desde su propio conocimiento. Encaja
+  casi sin fricción: mismo pipeline (clasificar → generar `body` → confirmar → `notes/*.md`),
+  solo cambia el prompt y un campo `mode: "dictado" | "elaborar"` en `NoteIntent` (o que el
+  router detecte frases como "hazme un resumen de…").
+  - **Caveat (serio para apuntes de estudio)**: `gemma2:2b` es muy pequeño y poco fiable como
+    *fuente de conocimiento* — puede alucinar o meter errores sutiles. Aceptable para temas
+    universales y bien establecidos; arriesgado cuanto más nicho sea el tema.
+  - **Mitigaciones**: usar un modelo más capaz **solo** para este modo (Gemma 7–9B / Qwen
+    local, o un modelo grande vía API si algún día se acepta nube); **marcar la nota como
+    IA-generada** (tag en frontmatter, p. ej. `ia-generada`, o aviso "⚠️ borrador IA, revisar"
+    al inicio del cuerpo); aprovechar la sección `## Dudas` para que el modelo liste lo que
+    conviene contrastar. La **confirmación humana** que ya existe es la red de seguridad.
 - **Audio / STT**: aceptar notas de voz además de texto.
 - **App Android** con Gemma **on-device** (MediaPipe / AI Edge), reutilizando `passport-core`.
 - **Edición/borrado** de elementos (tombstones, §5.5).
