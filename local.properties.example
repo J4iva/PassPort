@@ -1,0 +1,36 @@
+## Plantilla de local.properties (el real NO se versiona; ver .gitignore).
+## Copia este fichero a `local.properties` y rellena los valores de tu máquina.
+
+## Ruta del SDK de Android (la pone Android Studio automáticamente).
+# sdk.dir=C:\\Users\\TU_USUARIO\\AppData\\Local\\Android\\Sdk
+
+## client_id PÚBLICO de tu OAuth App de GitHub para el Device Flow (NO es secreto: el Device Flow no
+## usa client_secret). El build lo embebe en BuildConfig.GITHUB_CLIENT_ID para que la pantalla de
+## bienvenida no tenga que pedirlo. REQUISITO: la OAuth App debe tener "Device Flow" habilitado.
+## Si lo dejas vacío, la app cae al campo client_id manual de AJUSTES.
+github.clientId=
+
+## --- Modelos de IA descargables en runtime (no van en el APK por tamaño) ---
+## Aloja TÚ los ficheros .litertlm en una URL propia (CDN/object storage para el E2B de ~3 GB;
+## GitHub Release sirve para el LITE de ~0,5 GB). Cumple los términos de uso de Gemma al redistribuir.
+## Por cada modelo: URL de descarga directa (DEBE ser https://), SHA-256 (OBLIGATORIO: verifica la
+## integridad; sin él la app considera el modelo NO disponible) y tamaño en bytes (para comprobar
+## espacio libre y mostrarlo). Si falta la URL https o el SHA-256, la app muestra "descarga no
+## configurada" para ese modelo y MANUAL sigue funcionando sin IA.
+## Calcula el hash con:  sha256sum modelo.litertlm   (o)   certutil -hashfile modelo.litertlm SHA256
+##
+## E2B (completo, mejor calidad, ~3 GB):
+# model.e2b.url=https://tu-cdn.example.com/gemma-3n-E2B-it-int4.litertlm
+# model.e2b.sha256=
+# model.e2b.bytes=
+##
+## LITE (Gemma 3 1B, más ligero/rápido, ~0,5 GB):
+# model.lite.url=https://github.com/tu-usuario/tu-repo/releases/download/v1/gemma3-1b-it-int4.litertlm
+# model.lite.sha256=
+# model.lite.bytes=
+
+## --- Modelo de voz Vosk (se descarga en el BUILD a assets; NO se versiona) ---
+## El build lo baja solo desde la URL oficial pública (no hace falta tocar nada). Descomenta solo si
+## quieres usar un mirror propio o cambiar de modelo. `vosk.model.root` = carpeta raíz dentro del zip.
+# vosk.model.url=https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip
+# vosk.model.root=vosk-model-small-es-0.42

@@ -1,6 +1,7 @@
 package com.passport.app.llm
 
 import android.content.Context
+import com.passport.app.BuildConfig
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -67,7 +68,9 @@ class LiteRtTextGenerator(
                 conversation.sendMessage(prompt).toString()
             }
             val out = (captured.get() ?: text).trim()
-            android.util.Log.i("PassPortGemma", "json constrained (${out.length} chars): " + out.take(900))
+            // CONTINGENCIA: la salida deriva del texto del usuario (notas/datos personales). Solo se
+            // loguea su LONGITUD y solo en debug; el contenido NUNCA va a logcat ("100% on-device").
+            if (BuildConfig.DEBUG) android.util.Log.i("PassPortGemma", "json constrained: ${out.length} chars")
             out
         } catch (e: Exception) {
             throw IntentException("Fallo de Gemma on-device (constrained): " + e.message, e)
@@ -88,7 +91,8 @@ class LiteRtTextGenerator(
             val out = engine.createConversation(conversationConfig).use { conversation ->
                 conversation.sendMessage(prompt).toString()
             }
-            android.util.Log.i("PassPortGemma", "salida cruda (${out.length} chars): " + out.take(900))
+            // CONTINGENCIA: ver nota en generateJson — solo longitud y solo en debug.
+            if (BuildConfig.DEBUG) android.util.Log.i("PassPortGemma", "salida cruda: ${out.length} chars")
             out
         } catch (e: Exception) {
             throw IntentException("Fallo de Gemma on-device: " + e.message, e)

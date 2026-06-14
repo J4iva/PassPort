@@ -11,8 +11,10 @@ secrets/
 sync-repo/
 work/
 
-# Modelos de STT (Vosk): pesados, se descargan out-of-band (no se versionan)
+# Modelos de STT (Vosk): pesados, no se versionan. El de la app lo descarga el build
+# (task `fetchVoskModel` en app/build.gradle) a assets; el del bot va out-of-band.
 vosk-model-*/
+app/src/main/assets/model-es/
 
 # Script de arranque local (rutas/config propias de la máquina)
 run.ps1
@@ -25,6 +27,9 @@ build/
 # --- Android ---
 # Ruta del SDK propia de cada máquina (la genera Android Studio / el build).
 local.properties
+# Credenciales de firma de release: NUNCA versionar (la plantilla .example sí se versiona).
+keystore.properties
+!keystore.properties.example
 *.keystore
 *.jks
 .cxx/

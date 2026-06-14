@@ -72,3 +72,74 @@ disidente(s) como deuda/observación consciente aceptada al cerrar. *"Sin discre
 - **Observación no vinculante (juez 2, completitud a11y):** los `StatusLine` no usan `liveRegion`
   para anunciar cambios de estado a TalkBack (sugerido en `estetica.md` §9). No es defecto de
   corrección y no afecta el voto (5/5); queda anotado como mejora opcional futura.
+
+---
+
+## 2026-06-14 — CHAT (y MANUAL) de maqueta a real, sin VOZ
+
+- **Idea:** pasar PassPort Android del modo maqueta al modo **real** — cablear el stack
+  LLM → Intent → repo GitHub a la UI nueva, **solo CHAT** (sin VOZ). Acordado con el usuario:
+  **4 tipos** (tarea/evento/nota/sesión), Resumen **editable** (los cambios se aplican), y cablear
+  también **MANUAL**. VOZ sigue de maqueta sin subir nada.
+- **Archivos:** nuevos `app/.../intent/IntentService.kt` (orquesta interpret/apply en IO) y
+  `app/.../ui/state/DraftMapping.kt` (`DraftIntent ↔ Intent`, re-parseo de fechas con
+  `SpanishDateResolver`); modificados `ui/state/Flow.kt` (FlowController real), `ui/AppRoot.kt`,
+  `ui/screen/flow/SummaryScreen.kt` (4 tipos editables), `ui/screen/flow/PhaseScaffold.kt`
+  (ErrorScreen), `ui/screen/manual/ManualScreen.kt` (push real), `estructura.md`.
+- **Ronda:** 1.
+- **Resultado:** **5/5 "correcto"** (Opus 4.8, confianza alta). **Sin discrepancias (unánime).**
+- **Evidencia:** `:app:compileDebugKotlin` BUILD SUCCESSFUL sin warnings + instalado en dispositivo
+  Android real (`:app:installDebug`). CHAT probado end-to-end con captura (`adb screencap`,
+  `passport-flow3.png`) que los jueces inspeccionaron: "entregar practica 3 de calculo el viernes a
+  las 23:59" → **INTERPRETANDO** (espera a Gemma de verdad, ~90 s la 1ª carga del modelo ~3 GB) →
+  **Resumen real**: TAREA · "practica 3 de calculo" · "calculo" · ENTREGA `19/06/2026 a las 23:59`
+  (viernes resuelto desde hoy 14/06) · confianza 90% · eco `→ 19/06/2026 · 23:59`. Valores recién
+  interpretados, no el `FakeDraft`. El push real no se disparó a propósito (acción externa al repo).
+
+### Observaciones menores no bloqueantes (de votos "correcto")
+
+Los 5 votaron "completamente correcto"; aun así levantaron mejoras menores, aceptadas como deuda
+consciente (no afectan a la corrección ni a la subida):
+
+1. **NOTA multilínea (juez 3):** en `SummaryScreen`, APUNTES/DUDAS usan `AsciiTextField`
+   (`singleLine=true`); un cuerpo largo de la IA se edita en una sola línea con scroll horizontal. El
+   valor completo se conserva y se sube; coherente con la estética terminal.
+2. **Eco "día completo" vs 23:59 (juez 3):** para una TAREA sin hora, el eco muestra "· día completo"
+   mientras `toIntent` fija la entrega a 23:59 (el eco refleja el parseo, no el valor almacenado).
+3. **Carrera teórica tras `cancel()` (juez 3):** la inferencia en curso sigue viva y solo se guarda
+   con `if (phase is Thinking)`; un nuevo CHAT antes de que vuelva podría sobrescribir el draft. Muy
+   improbable (inferencia secuencial sobre un único modelo).
+4. **Asimetría de guard en `apply()` (juez 5):** la rama de error fija `AppPhase.Error` sin
+   `if (phase is Applying)`, a diferencia de `interpret()`. Inocuo (CREANDO no ofrece cancelar).
+5. **Evento de día completo con fin (juez 5):** `toDraft` renderiza `endLocal` con `withTime=true`
+   para un `EventIntent` `allDay`; podría mostrar `00:00` espurio en el eco del campo FIN (no rompe
+   la subida).
+
+---
+
+## 2026-06-14 — UI: pestaña HISTORIAL (commits del repo, solo lectura)
+
+- **Idea:** nueva pestaña **HISTORIAL** entre **AJUSTES** (izq) y **VOZ** (dcha) que obtiene el
+  historial de **commits** del repo Git de este dispositivo —el repo GitHub de sync configurado en
+  AJUSTES, ya que la app empuja vía REST y no tiene clon local— y los muestra con la estética de la
+  app. **Meramente informativa** (solo lectura).
+- **Archivos:** `app/.../git/GitHubRestClient.kt` (método `commits()` + `CommitInfo` + helper
+  `getArray`, solo lectura), `app/.../history/HistoryService.kt` (nuevo: token Keystore + repo
+  AppPrefs, mismo patrón seguro que `IntentService` sin escribir), `app/.../ui/screen/historial/HistorialScreen.kt`
+  (reescrito: 4 estados — CARGANDO/error+REINTENTAR/SIN COMMITS/lista `LazyColumn`),
+  `app/.../ui/Page.kt` (enum gana `HISTORIAL`), `app/.../ui/AppRoot.kt` (rama del `when` + etiqueta
+  en `PagerHint`), `estructura.md`.
+- **Ronda:** 1.
+- **Resultado:** **5/5 "correcto"** (Opus 4.8, confianza alta). **Sin discrepancias (unánime).**
+- **Evidencia:** `:app:compileDebugKotlin` + `:app:installDebug` BUILD SUCCESSFUL en dispositivo
+  Android real + captura (`adb screencap`, `historial-screen.png`) que los jueces inspeccionaron:
+  HISTORIAL con commits reales del repo (mensaje en tinta plena + `shaCorto · autor · dd/MM/yyyy HH:mm`
+  en gris, reglas entre items) y la pista inferior `AJUSTES ·HISTORIAL· VOZ CHAT MANUAL` con
+  HISTORIAL activo entre AJUSTES y VOZ.
+- **Observación cosmética (juez 4, dentro de su voto "correcto"):** si un commit no trae autor,
+  `dateIso` podía quedar vacío y dejar un separador `·` colgando en la metalínea. **Corregido tras
+  la aprobación** (la metalínea ahora une solo las partes no vacías); recompilado OK. No era defecto
+  de corrección ni afectó al voto.
+- **Alcance (árbol sucio):** el working tree tenía cambios previos de la Fase 6 ajenos a HISTORIAL
+  (permiso de micro, `voiceService`, `ErrorScreen` en `AppRoot.kt`…); se pasó al panel un `diff`
+  acotado a los hunks de esta pestaña para que no se atribuyeran deuda ajena.

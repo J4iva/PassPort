@@ -4,6 +4,16 @@
     <!-- Necesario para el Device Flow de GitHub y la Git Data API (HTTPS). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Notas de voz: captura de micrófono para STT on-device (Vosk). Permiso PELIGROSO: se
+         solicita en runtime antes de grabar; sin concesión no se captura audio. El audio NO sale
+         del dispositivo (transcripción 100% offline) ni se persiste en disco. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Android 13+: para que el sistema muestre la notificación de progreso de la descarga del
+         modelo de IA (DownloadManager). La descarga funciona aunque se deniegue; solo se pierde la
+         notificación. Se solicita en runtime al iniciar la descarga. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
@@ -11,7 +21,8 @@
         android:theme="@style/Theme.PassPort">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|locale|layoutDirection|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

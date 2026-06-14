@@ -2,6 +2,7 @@ package com.passport.app.git
 
 import com.passport.core.repo.GitException
 import com.passport.core.repo.GitGateway
+import com.passport.core.util.Validation
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -32,7 +33,7 @@ class AndroidRestGateway(
     private val api = GitHubRestClient(token, owner, repo)
     private var remoteCommitSha: String? = null
     private var remoteTreeSha: String? = null
-    private var remoteBlobs: Map<String, String> = emptyMap() // path posix -> blobSha
+    private var remoteBlobs: Map<String, GitHubRestClient.TreeEntry> = emptyMap() // path posix -> entrada (sha + size)
 
     override fun workTree(): Path = worktree
 
@@ -43,11 +44,40 @@ class AndroidRestGateway(
             syncRemoteMeta()
             // Materializar el contenido remoto para que el núcleo resuelva asignaturas, manifest y
             // colisiones de notas igual que en el escritorio.
-            remoteBlobs.forEach { (path, sha) ->
-                val dest = worktree.resolve(path)
-                Files.createDirectories(dest.parent)
-                Files.write(dest, api.blobContent(sha))
+            //
+            // CONTINGENCIA: los `path` provienen ÍNTEGRAMENTE de la GitHub API (entrada NO confiable;
+            // la Git Data API admite trees con `..` o rutas absolutas). Antes de escribir cada blob:
+            //  1) se NORMALIZA y se confina al worktree (anti path-traversal: un `../shared_prefs/...`
+            //     podría sobrescribir el token cifrado o la BD dentro del sandbox de la app);
+            //  2) se acota el tamaño por blob (PASS ignora > 256 KiB, así que ninguno legítimo lo
+            //     supera) y el total del árbol (anti-DoS por disco lleno).
+            val root = worktree.normalize()
+            var totalBytes = 0L // sobre bytes REALES descargados, no sobre el `size` declarado por la API
+            remoteBlobs.forEach { (path, entry) ->
+                val dest = worktree.resolve(path).normalize()
+                if (!dest.startsWith(root)) {
+                    throw GitException("Ruta remota fuera del worktree (posible path traversal): $path")
+                }
+                // Tope por blob con el `size` DECLARADO: rechaza un blob enorme sin llegar a descargarlo.
+                if (entry.size > MAX_BLOB_BYTES) {
+                    throw GitException("Blob remoto demasiado grande: $path (${entry.size} bytes)")
+                }
+                val content = api.blobContent(entry.sha)
+                // Defensa en profundidad: el `size` declarado podría mentir (API no confiable). Tanto el
+                // tope por blob como el AGREGADO se aplican sobre los bytes REALES descargados, así una
+                // API que declare `size:0` no puede burlar el límite anti-DoS por disco.
+                if (content.size > MAX_BLOB_BYTES) {
+                    throw GitException("Blob remoto demasiado grande tras descargar: $path (${content.size} bytes)")
+                }
+                totalBytes += content.size
+                if (totalBytes > MAX_TREE_BYTES) {
+                    throw GitException("El árbol remoto supera el tope de materialización ($MAX_TREE_BYTES bytes)")
+                }
+                dest.parent?.let { Files.createDirectories(it) }
+                Files.write(dest, content)
             }
+        } catch (e: GitException) {
+            throw e
         } catch (e: Exception) {
             throw GitException("No se pudo sincronizar con el remoto: " + e.message, e)
         }
@@ -99,7 +129,7 @@ class AndroidRestGateway(
         val (commitSha, treeSha) = head
         remoteCommitSha = commitSha
         remoteTreeSha = treeSha
-        remoteBlobs = api.treeBlobs(treeSha).associate { it.path to it.sha }
+        remoteBlobs = api.treeBlobs(treeSha).associateBy { it.path }
     }
 
     /** Sube blobs de los ficheros del workTree que difieren del remoto y devuelve sus entradas. */
@@ -109,7 +139,7 @@ class AndroidRestGateway(
             stream.filter { Files.isRegularFile(it) }.forEach { file ->
                 val rel = worktree.relativize(file).toString().replace('\\', '/')
                 val content = Files.readAllBytes(file)
-                if (remoteBlobs[rel] != gitBlobSha(content)) {
+                if (remoteBlobs[rel]?.sha != gitBlobSha(content)) {
                     val blobSha = api.createBlob(content)
                     changed.add(GitHubRestClient.TreeEntry(rel, "100644", "blob", blobSha))
                 }
@@ -134,5 +164,12 @@ class AndroidRestGateway(
         md.update(0.toByte()) // separador NUL del header de git
         md.update(content)
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private companion object {
+        /** Tope por blob: PASS ya ignora ficheros > 256 KiB, así que ningún blob legítimo lo supera. */
+        private val MAX_BLOB_BYTES: Long = Validation.MAX_FILE_BYTES.toLong()
+        /** Tope agregado del árbol materializado (anti-DoS por disco). Generoso para un repo personal. */
+        private const val MAX_TREE_BYTES: Long = 64L * 1024 * 1024
     }
 }

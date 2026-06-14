@@ -11,6 +11,40 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+// client_id PÚBLICO de la OAuth App (Device Flow no usa client_secret) leído de local.properties
+// (NO versionado). Fallback "" → la app cae al override manual de AJUSTES. Ver estructura.md y
+// local.properties.example. No es un secreto; el token (secreto) vive cifrado en Keystore.
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) { localPropsFile.withInputStream { localProps.load(it) } }
+def githubClientId = localProps.getProperty('github.clientId', '')
+
+// URLs propias (las alojas TÚ) + SHA-256 + tamaño en bytes de los modelos de IA descargables.
+// Vacío => la app muestra "descarga no configurada". El SHA-256 verifica integridad tras descargar.
+def modelE2bUrl = localProps.getProperty('model.e2b.url', '')
+def modelE2bSha = localProps.getProperty('model.e2b.sha256', '')
+def modelE2bBytes = localProps.getProperty('model.e2b.bytes', '0')
+def modelLiteUrl = localProps.getProperty('model.lite.url', '')
+def modelLiteSha = localProps.getProperty('model.lite.sha256', '')
+def modelLiteBytes = localProps.getProperty('model.lite.bytes', '0')
+
+// Modelo Vosk (STT, ~40 MB, Apache-2.0): va EMPAQUETADO en el APK (voz 100% offline al instante),
+// pero NO se versiona (ver .gitignore). Para que un clon limpio / CI produzca un APK con voz
+// funcional, el build lo DESCARGA a `src/main/assets/model-es` si falta (ver task `fetchVoskModel`).
+// URL oficial pública. Permitir override por si se quiere un mirror propio.
+def voskModelUrl = localProps.getProperty('vosk.model.url', 'https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip')
+def voskModelRoot = localProps.getProperty('vosk.model.root', 'vosk-model-small-es-0.42') // carpeta raíz dentro del zip
+def voskAssetsDir = file("${projectDir}/src/main/assets/model-es")
+
+// Firma de RELEASE: credenciales desde keystore.properties (GITIGNORADO) o variables de entorno;
+// NUNCA van en git (contendrían las contraseñas del keystore). Si faltan (clon limpio / CI sin
+// secretos), el release cae a la firma DEBUG para que el build no se rompa, pero un AAB para Google
+// Play DEBE firmarse con la clave propia. Ver keystore.properties.example y estructura.md.
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) { keystorePropsFile.withInputStream { keystoreProps.load(it) } }
+def releaseStoreFile = keystoreProps.getProperty('storeFile', System.getenv('PASSPORT_KEYSTORE_FILE'))
+
 android {
     namespace 'com.passport.app'
     compileSdk 36
@@ -22,6 +56,49 @@ android {
         targetSdk 36
         versionCode 1
         versionName '0.1.0'
+        // client_id embebido (público) para que el welcome no lo pida. Comillas Java explícitas.
+        buildConfigField 'String', 'GITHUB_CLIENT_ID', "\"${githubClientId}\""
+
+        // Modelos de IA descargables en runtime (no van en el APK por tamaño). URL/SHA/bytes desde
+        // local.properties (no versionado). E2B = completo (mejor calidad, ~3 GB); LITE = 1B (~0,5 GB).
+        buildConfigField 'String', 'GEMMA_E2B_URL', "\"${modelE2bUrl}\""
+        buildConfigField 'String', 'GEMMA_E2B_SHA256', "\"${modelE2bSha}\""
+        buildConfigField 'long', 'GEMMA_E2B_BYTES', "${modelE2bBytes}L"
+        buildConfigField 'String', 'GEMMA_LITE_URL', "\"${modelLiteUrl}\""
+        buildConfigField 'String', 'GEMMA_LITE_SHA256', "\"${modelLiteSha}\""
+        buildConfigField 'long', 'GEMMA_LITE_BYTES', "${modelLiteBytes}L"
+    }
+
+    signingConfigs {
+        release {
+            // Solo se rellena si hay credenciales (keystore.properties o env); si no, buildTypes.release
+            // cae a la firma debug y este config queda sin usar.
+            if (releaseStoreFile) {
+                storeFile file(releaseStoreFile)
+                storePassword keystoreProps.getProperty('storePassword', System.getenv('PASSPORT_STORE_PASSWORD'))
+                keyAlias keystoreProps.getProperty('keyAlias', System.getenv('PASSPORT_KEY_ALIAS'))
+                keyPassword keystoreProps.getProperty('keyPassword', System.getenv('PASSPORT_KEY_PASSWORD'))
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // R8: ofusca + elimina código/recursos muertos (APK menor, ingeniería inversa más costosa)
+            // y, vía `-assumenosideeffects` en proguard-rules.pro, BORRA todos los Log.* del binario
+            // público (defensa extra del hallazgo de logging). Las keep-rules conservan los símbolos
+            // que Gson/LiteRT-LM/Vosk/JNA resuelven por reflexión/JNI en runtime.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Firma propia si hay credenciales; si no, debug (NO apto para publicar en Play; ver doc).
+            signingConfig releaseStoreFile ? signingConfigs.release : signingConfigs.debug
+        }
+        debug {
+            // Sufijo para que debug y release coexistan en el dispositivo sin pisarse.
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
     }
 
     // Core library desugaring con variante nio: passport-core usa java.time y
@@ -38,8 +115,40 @@ android {
 
     buildFeatures {
         compose true
+        buildConfig true   // AGP 8.13 lo exige para buildConfigField (GITHUB_CLIENT_ID)
     }
 }
+
+// Descarga el modelo Vosk a assets si falta (build reproducible: clon limpio/CI -> APK con voz).
+// onlyIf: en la máquina del autor (modelo ya presente) es un no-op. Se engancha a preBuild para que
+// ocurra ANTES de empaquetar los assets.
+tasks.register('fetchVoskModel') {
+    description = 'Descarga y desempaqueta el modelo Vosk es en src/main/assets/model-es si falta.'
+    group = 'build setup'
+    outputs.dir(voskAssetsDir)
+    onlyIf { !voskAssetsDir.exists() || (voskAssetsDir.list()?.length ?: 0) == 0 }
+    doLast {
+        def tmpZip = layout.buildDirectory.file('vosk/model.zip').get().asFile
+        def tmpOut = layout.buildDirectory.dir('vosk/unzipped').get().asFile
+        tmpZip.parentFile.mkdirs()
+        delete tmpOut
+        logger.lifecycle("Descargando modelo Vosk (~40 MB) desde ${voskModelUrl} ...")
+        new java.net.URL(voskModelUrl).openStream().withCloseable { input ->
+            tmpZip.withOutputStream { out -> out << input }
+        }
+        copy { from zipTree(tmpZip); into tmpOut }
+        def extracted = new File(tmpOut, voskModelRoot)
+        if (!extracted.exists()) {
+            throw new GradleException("El zip de Vosk no contiene la carpeta '${voskModelRoot}'. " +
+                "Revisa 'vosk.model.url'/'vosk.model.root' en local.properties.")
+        }
+        voskAssetsDir.mkdirs()
+        copy { from extracted; into voskAssetsDir }
+        delete tmpZip
+        logger.lifecycle("Modelo Vosk listo en ${voskAssetsDir}")
+    }
+}
+tasks.named('preBuild') { dependsOn 'fetchVoskModel' }
 
 dependencies {
     implementation project(':passport-core')
@@ -52,6 +161,20 @@ dependencies {
     // mantenimiento). Ejecuta Gemma-3n E2B; el modelo .litertlm se carga en runtime desde el
     // almacenamiento (no va en el APK por tamaño, ~3 GB). Versión anclada (no latest.release).
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.13.1'
+
+    // STT on-device (notas de voz): Vosk para Android (AAR con libvosk.so), MISMA API
+    // org.vosk.Model/Recognizer que el bot de escritorio. El modelo es-pequeño va EN el APK
+    // (assets/model-es, lo aporta el task `fetchVoskModel` en el build; NO se versiona) y se
+    // desempaqueta a almacenamiento interno. Transcripción 100% offline.
+    //
+    // JNA debe ser la variante @aar (trae libjnidispatch.so en jniLibs por ABI). La transitiva de
+    // vosk es el JAR de ESCRITORIO (jna 4.4.0), que en Android peta con UnsatisfiedLinkError
+    // (libjnidispatch.so not found in resource path): se EXCLUYE y se fija la AAR. Es el combo
+    // conocido-bueno del vosk-android-demo oficial. Versiones ancladas (Maven Central).
+    implementation('com.alphacephei:vosk-android:0.3.45') {
+        exclude group: 'net.java.dev.jna', module: 'jna'
+    }
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
 
     // Compose vía BOM (no se fijan versiones manuales de las libs de compose).
     def composeBom = platform('androidx.compose:compose-bom:2026.03.01')

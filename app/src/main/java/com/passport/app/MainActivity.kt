@@ -15,11 +15,9 @@ import com.passport.app.ui.theme.ThemeMode
 
 /**
  * Host único de la app. Toda la UI vive en Compose bajo [PassportTheme] + [AppRoot]
- * (pager de 4 paneles: ajustes · audio · chat · manual). El modo de apariencia
+ * (pager de 5 paneles: ajustes · historial · audio · chat · manual). El modo de apariencia
  * (claro/oscuro/sistema) se hoistea aquí como estado: AJUSTES lo cambia vía callback y se
- * recompone el tema al instante; persiste en [AppPrefs.themeMode]. El flujo legacy de
- * configuración se conserva en `ui/screen/settings/LegacySettingsContent.kt`; AJUSTES
- * (`ui/screen/settings/SettingsScreen.kt`) lo supersede con la estética terminal.
+ * recompone el tema al instante; persiste en [AppPrefs.themeMode].
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

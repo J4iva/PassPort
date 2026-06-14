@@ -1,10 +1,5 @@
 package com.passport.app.ui.screen.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,26 +32,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.passport.app.AppPrefs
 import com.passport.app.auth.AndroidKeystoreTokenStore
+import com.passport.app.auth.DeviceLoginRunner
 import com.passport.app.auth.GitHubDeviceAuth
 import com.passport.app.git.GitHubRestClient
 import com.passport.app.ui.ascii.Ascii
 import com.passport.app.ui.ascii.AsciiButton
 import com.passport.app.ui.ascii.AsciiRule
 import com.passport.app.ui.ascii.AsciiTextField
+import com.passport.app.ui.copyToClipboard
+import com.passport.app.ui.openBrowser
+import com.passport.app.ui.screen.model.ModelDownloadPanel
 import com.passport.app.ui.theme.ThemeMode
 import com.passport.app.ui.theme.UppercaseLabel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Panel AJUSTES en la estética terminal (estetica.md): edita/modifica lo que en el primer arranque
- * configurará el welcome (ver `AppRoot` TODO(welcome)). Tres secciones separadas por [AsciiRule]:
+ * configurará el welcome (ver `WelcomeScreen`). Tres secciones separadas por [AsciiRule]:
  *
  * - **SESIÓN** — login con GitHub (Device Flow) + `client_id` y cierre de sesión (token cifrado en
- *   Keystore). Reusa la lógica probada de `LegacySettingsContent`, re-presentada con componentes
- *   ASCII y estado sin emojis de color (`✓`/`✗`/texto, foco por tinta vs gris — nunca color).
+ *   Keystore), con componentes ASCII y estado sin emojis de color (`✓`/`✗`/texto, foco por tinta
+ *   vs gris — nunca color).
  * - **REPO** — `owner/repo` y rama (persisten en [AppPrefs]) + "probar conexión".
  * - **APARIENCIA** — modo claro/oscuro/sistema; el estado vive en `MainActivity`
  *   ([themeMode]/[onThemeMode]) para recomponer el tema al instante.
@@ -128,47 +126,33 @@ fun SettingsScreen(
                 status = "Pidiendo código a GitHub…"
                 scope.launch {
                     try {
-                        val auth = GitHubDeviceAuth(clientId.trim())
-                        val dc = withContext(Dispatchers.IO) { auth.requestDeviceCode() }
-                        userCodeInfo = "Tu código: ${dc.userCode}\nÁbrelo en: ${dc.verificationUri}\n" +
-                            "(lo he copiado al portapapeles y abro el navegador)"
-                        copyToClipboard(context, dc.userCode)
-                        openBrowser(context, dc.verificationUri)
-                        status = "Esperando tu autorización en el navegador…"
-                        var interval = dc.intervalSeconds.coerceAtLeast(5)
-                        var elapsed = 0
-                        while (elapsed < dc.expiresInSeconds) {
-                            delay(interval * 1000L)
-                            elapsed += interval
-                            val r = try {
-                                withContext(Dispatchers.IO) { auth.pollOnce(dc.deviceCode) }
-                            } catch (e: Exception) {
-                                // Fallo de red transitorio: NO abortar; reintentar al siguiente intervalo.
-                                status = "Esperando autorización… (red inestable, reintentando)"
-                                continue
+                        val runner = DeviceLoginRunner(GitHubDeviceAuth(clientId.trim()))
+                        val result = runner.run(
+                            onUserCode = { code, uri ->
+                                userCodeInfo = "Tu código: $code\nÁbrelo en: $uri\n" +
+                                    "(lo he copiado al portapapeles y abro el navegador)"
+                                copyToClipboard(context, code)
+                                openBrowser(context, uri)
+                                status = "Esperando tu autorización en el navegador…"
+                            },
+                            onWaiting = { status = it },
+                        )
+                        when (result) {
+                            is DeviceLoginRunner.Result.Success -> {
+                                tokenStore.save(result.token)
+                                tokenPresent = true
+                                userCodeInfo = null
+                                status = "${Ascii.TICK} sesión iniciada · token cifrado (Keystore)"
                             }
-                            when (r) {
-                                is GitHubDeviceAuth.PollResult.Success -> {
-                                    tokenStore.save(r.token)
-                                    tokenPresent = true
-                                    userCodeInfo = null
-                                    status = "${Ascii.TICK} sesión iniciada · token cifrado (Keystore)"
-                                    busy = false
-                                    return@launch
-                                }
-                                GitHubDeviceAuth.PollResult.Pending -> { /* seguir esperando */ }
-                                is GitHubDeviceAuth.PollResult.SlowDown ->
-                                    interval = r.newIntervalSeconds.coerceAtLeast(interval + 5)
-                                is GitHubDeviceAuth.PollResult.Failed -> {
-                                    status = "${Ascii.CROSS} falló la autorización: ${r.error}"
-                                    userCodeInfo = null
-                                    busy = false
-                                    return@launch
-                                }
+                            is DeviceLoginRunner.Result.Failed -> {
+                                status = "${Ascii.CROSS} falló la autorización: ${result.reason}"
+                                userCodeInfo = null
+                            }
+                            DeviceLoginRunner.Result.Expired -> {
+                                status = "${Ascii.DOT} el código caducó sin autorizar · reinténtalo"
+                                userCodeInfo = null
                             }
                         }
-                        status = "${Ascii.DOT} el código caducó sin autorizar · reinténtalo"
-                        userCodeInfo = null
                         busy = false
                     } catch (e: Exception) {
                         status = "${Ascii.CROSS} error: ${e.message}"
@@ -254,6 +238,17 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(20.dp))
 
+        // ── MODELO IA ───────────────────────────────────────────────────────────────
+        SectionHeader("MODELO IA")
+        Text(
+            "para VOZ y CHAT · se descarga una vez",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        ModelDownloadPanel()
+        Spacer(Modifier.height(20.dp))
+
         // ── APARIENCIA ──────────────────────────────────────────────────────────────
         SectionHeader("APARIENCIA")
         UppercaseLabel("TEMA")
@@ -328,17 +323,4 @@ private fun themeLabel(mode: ThemeMode): String = when (mode) {
     ThemeMode.SYSTEM -> "SISTEMA"
     ThemeMode.LIGHT -> "CLARO"
     ThemeMode.DARK -> "OSCURO"
-}
-
-private fun copyToClipboard(context: Context, text: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText("user_code", text))
-}
-
-private fun openBrowser(context: Context, url: String) {
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
 }

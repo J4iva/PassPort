@@ -27,7 +27,10 @@ class GitHubRestClient(
     private val base = "$repoBase/git"
     private val json = "application/json".toMediaType()
 
-    data class TreeEntry(val path: String, val mode: String, val type: String, val sha: String)
+    data class TreeEntry(val path: String, val mode: String, val type: String, val sha: String, val size: Long = 0L)
+
+    /** Un commit tal cual lo expone la REST API (solo los campos que muestra el HISTORIAL). */
+    data class CommitInfo(val sha: String, val message: String, val author: String, val dateIso: String)
 
     /**
      * Diagnóstico: `GET` al repo. Devuelve el código HTTP, los scopes REALES del token
@@ -47,6 +50,27 @@ class GitHubRestClient(
         }
     }
 
+    /**
+     * Lista los commits de [branch], más recientes primero, hasta [limit] (acotado a 1..100). Solo
+     * lectura (`GET /repos/{owner}/{repo}/commits`). Devuelve lista vacía si el repo aún no tiene
+     * commits (GitHub responde 409 "Git Repository is empty").
+     */
+    fun commits(branch: String, limit: Int = 30): List<CommitInfo> {
+        val per = limit.coerceIn(1, 100)
+        val b = java.net.URLEncoder.encode(branch, Charsets.UTF_8.name())
+        val arr = getArray("$repoBase/commits?sha=$b&per_page=$per", emptyOn409 = true)
+        return arr.map { it.asJsonObject }.map { o ->
+            val c = o.getAsJsonObject("commit")
+            val a = c.getAsJsonObject("author")
+            CommitInfo(
+                sha = o.get("sha").asString,
+                message = c.get("message").asString,
+                author = a?.get("name")?.asString ?: "?",
+                dateIso = a?.get("date")?.asString.orEmpty(),
+            )
+        }
+    }
+
     /** (commitSha, treeSha) del HEAD de la rama, o `null` si la rama no existe (repo vacío). */
     fun branchHead(branch: String): Pair<String, String>? {
         val ref = get("$base/ref/heads/$branch", allow404 = true) ?: return null
@@ -62,7 +86,9 @@ class GitHubRestClient(
         val arr = o.getAsJsonArray("tree") ?: JsonArray()
         return arr.map { it.asJsonObject }
             .filter { it.get("type").asString == "blob" }
-            .map { TreeEntry(it.get("path").asString, it.get("mode").asString, "blob", it.get("sha").asString) }
+            // `size` lo expone la Git Trees API para los blobs: permite rechazar blobs enormes ANTES
+            // de descargarlos (defensa frente a DoS por disco en la materialización del árbol).
+            .map { TreeEntry(it.get("path").asString, it.get("mode").asString, "blob", it.get("sha").asString, it.get("size")?.asLong ?: 0L) }
     }
 
     fun blobContent(blobSha: String): ByteArray {
@@ -133,6 +159,15 @@ class GitHubRestClient(
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw IOException("GET ${redact(url)} -> ${r.code}")
             return JsonParser.parseString(text).asJsonObject
+        }
+    }
+
+    private fun getArray(url: String, emptyOn409: Boolean = false): JsonArray {
+        http.newCall(authed(Request.Builder().url(url)).get().build()).execute().use { r ->
+            if (emptyOn409 && r.code == 409) return JsonArray() // repo sin commits todavía
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw IOException("GET ${redact(url)} -> ${r.code}")
+            return JsonParser.parseString(text).asJsonArray
         }
     }
 

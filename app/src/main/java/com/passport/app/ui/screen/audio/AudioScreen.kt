@@ -37,12 +37,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.passport.app.ui.ascii.AsciiSphere
-import com.passport.app.ui.ascii.SPHERE_COLS
-import com.passport.app.ui.state.FakeAmplitude
+import com.passport.app.ui.state.AmplitudeSource
 import com.passport.app.ui.theme.UppercaseLabel
-
-// La onda comparte rejilla con la esfera → una barra por columna (fuente única del ancho).
-private const val WAVE_BARS = SPHERE_COLS
 
 /**
  * Pantalla Audio. `recording` (la verdad) vive en [com.passport.app.ui.AppRoot] (para bloquear el
@@ -56,12 +52,12 @@ private const val WAVE_BARS = SPHERE_COLS
 @Composable
 fun AudioScreen(
     recording: Boolean,
+    amplitude: AmplitudeSource,
     onHoldStart: () -> Unit,
     onHoldRelease: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hold = remember { Animatable(0f) }
-    val source = remember { FakeAmplitude(WAVE_BARS) }
     var frameTick by remember { mutableIntStateOf(0) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
 
@@ -78,7 +74,7 @@ fun AudioScreen(
                 withFrameNanos { t ->
                     if (startNanos == 0L) startNanos = t
                     elapsedMs = (t - startNanos) / 1_000_000L
-                    source.advance()
+                    amplitude.advance()
                     frameTick++
                 }
             }
@@ -120,7 +116,7 @@ fun AudioScreen(
         ) {
             AsciiSphere(
                 hold = { hold.value },
-                amplitude = source.current(),
+                amplitude = amplitude.current(),
                 frameTick = { frameTick },
                 modifier = Modifier.fillMaxSize(),
             )

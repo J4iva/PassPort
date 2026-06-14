@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,32 +30,34 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.passport.app.intent.IntentService
 import com.passport.app.ui.ascii.Ascii
 import com.passport.app.ui.ascii.AsciiRule
 import com.passport.app.ui.ascii.AsciiTextField
 import com.passport.app.ui.ascii.AsciiTickCross
+import com.passport.app.ui.state.DraftIntent
 import com.passport.app.ui.state.DraftKind
+import com.passport.app.ui.state.echo
+import com.passport.app.ui.state.toIntent
 import com.passport.app.ui.theme.UppercaseLabel
+import com.passport.core.model.NoteMode
 import com.passport.core.util.SpanishDateResolver
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
  * Panel MANUAL: alta **a mano**, eligiendo el tipo (tarea · evento · nota · sesión) y rellenando los
  * campos uno a uno, **sin pasar por el LLM** (la vía rápida cuando ya sabes qué crear). Es la
- * contrapartida de VOZ/CHAT (que infieren con la IA). Maqueta: al "crear" valida y muestra el flash
- * `✓ CREADO` sin push real todavía — el cableado al repo (reusando el camino de Ajustes) llega con la
- * orquestación (Fase 6.3).
+ * contrapartida de VOZ/CHAT (que infieren con la IA).
  *
- * Autocontenida (estado local, sin `FlowController`): cubre los 4 tipos con sus propios campos, en
- * vez de reusar el `SummaryScreen` (hoy solo TAREA). Las fechas se escriben como texto y se resuelven
- * con [SpanishDateResolver] (determinista, del núcleo). Estética del sistema: mono, monocromo,
- * componentes ASCII (`AsciiButton`/`AsciiTextField`/`AsciiRule`/`AsciiTickCross`).
+ * Real: al "crear" valida, construye la intención con el mismo conversor que el chat
+ * ([DraftIntent.toIntent], que re-parsea las fechas con [SpanishDateResolver]) y la sube al repo vía
+ * [IntentService]. Si la subida falla, el formulario **conserva lo escrito** y muestra el error.
  */
 @Composable
-fun ManualScreen(modifier: Modifier = Modifier) {
+fun ManualScreen(service: IntentService, modifier: Modifier = Modifier) {
     var kind by remember { mutableStateOf<DraftKind?>(null) }
     var created by remember { mutableStateOf(false) }
 
@@ -63,9 +66,10 @@ fun ManualScreen(modifier: Modifier = Modifier) {
         kind == null -> TypePicker(modifier) { kind = it }
         else -> ManualForm(
             kind = kind!!,
+            service = service,
             modifier = modifier,
             onBack = { kind = null },
-            onCreate = { created = true },
+            onCreated = { created = true },
         )
     }
 }
@@ -95,11 +99,14 @@ private fun TypePicker(modifier: Modifier = Modifier, onPick: (DraftKind) -> Uni
 @Composable
 private fun ManualForm(
     kind: DraftKind,
+    service: IntentService,
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
-    onCreate: () -> Unit,
+    onCreated: () -> Unit,
 ) {
-    val today = remember { LocalDate.now(ZoneId.systemDefault()) }
+    val scope = rememberCoroutineScope()
+    val zone = remember { ZoneId.systemDefault() }
+    val today = remember { LocalDate.now(zone) }
 
     var title by remember(kind) { mutableStateOf("") }     // título / tema
     var subject by remember(kind) { mutableStateOf("") }   // asignatura
@@ -109,6 +116,7 @@ private fun ManualForm(
     var doubts by remember(kind) { mutableStateOf("") }    // dudas (nota)
     var minutes by remember(kind) { mutableStateOf("") }   // minutos (sesión)
     var error by remember(kind) { mutableStateOf<String?>(null) }
+    var applying by remember(kind) { mutableStateOf(false) }
 
     Column(
         modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
@@ -159,14 +167,40 @@ private fun ManualForm(
             )
             Spacer(Modifier.height(8.dp))
         }
+        if (applying) {
+            Text(
+                "creando y subiendo…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Spacer(Modifier.height(8.dp))
+        }
 
         Spacer(Modifier.height(16.dp))
         AsciiRule()
         Spacer(Modifier.height(18.dp))
         AsciiTickCross(
             onTick = {
+                if (applying) return@AsciiTickCross
                 val e = validate(kind, title, subject, date1, date2, body, minutes, today)
-                if (e != null) error = e else onCreate()
+                if (e != null) {
+                    error = e
+                    return@AsciiTickCross
+                }
+                error = null
+                applying = true
+                scope.launch {
+                    try {
+                        val draft = buildDraft(kind, title, subject, date1, date2, body, doubts, minutes)
+                        service.apply(draft.toIntent(zone))
+                        applying = false
+                        onCreated()
+                    } catch (ex: Exception) {
+                        applying = false
+                        error = ex.message ?: "No se pudo crear. Inténtalo de nuevo."
+                    }
+                }
             },
             onCross = onBack,
             tickLabel = "crear",
@@ -174,6 +208,34 @@ private fun ManualForm(
         )
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/** Empaqueta el formulario en un [DraftIntent] (las fechas van como texto; las re-parsea `toIntent`). */
+private fun buildDraft(
+    kind: DraftKind,
+    title: String,
+    subject: String,
+    date1: String,
+    date2: String,
+    body: String,
+    doubts: String,
+    minutes: String,
+): DraftIntent = when (kind) {
+    DraftKind.TASK -> DraftIntent(
+        kind = DraftKind.TASK, title = title, subjectName = subject, dueLocal = date1, confidence = 1.0,
+    )
+    DraftKind.EVENT -> DraftIntent(
+        kind = DraftKind.EVENT, title = title, subjectName = subject,
+        startLocal = date1, endLocal = date2, confidence = 1.0,
+    )
+    DraftKind.NOTE -> DraftIntent(
+        kind = DraftKind.NOTE, title = title, subjectName = subject,
+        body = body, doubts = doubts, noteMode = NoteMode.DICTATED, confidence = 1.0,
+    )
+    DraftKind.SESSION -> DraftIntent(
+        kind = DraftKind.SESSION, title = title, subjectName = subject,
+        startLocal = date1, plannedMin = minutes.trim().toIntOrNull() ?: 0, confidence = 1.0,
+    )
 }
 
 /** Fila de campo: etiqueta + campo terminal + (si es fecha) eco de la fecha resuelta + regla. */
@@ -192,7 +254,7 @@ private fun FieldRow(
         if (today != null && value.isNotBlank()) {
             val resolved = SpanishDateResolver.resolve(value, today)
             Text(
-                if (resolved.isPresent) "→ " + formatResolved(resolved.get())
+                if (resolved.isPresent) "→ " + resolved.get().echo()
                 else "→ fecha no reconocida (ej: viernes a las 23:59 · 20/06 · mañana)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -297,11 +359,4 @@ private fun minutesError(v: String): String? {
     if (v.isBlank()) return null // vacío → el writer aplica el valor por defecto
     val n = v.trim().toIntOrNull() ?: return "Minutos: pon un número entero"
     return if (n < 0) "Minutos: no puede ser negativo" else null
-}
-
-/** Eco legible de una fecha resuelta: `20/06/2026 · 23:59`, o `… · día completo` si no traía hora. */
-private fun formatResolved(r: SpanishDateResolver.ResolvedDate): String {
-    val d: LocalDateTime = r.dateTime()
-    val date = "%02d/%02d/%04d".format(d.dayOfMonth, d.monthValue, d.year)
-    return if (r.hasTime()) "%s · %02d:%02d".format(date, d.hour, d.minute) else "$date · día completo"
 }

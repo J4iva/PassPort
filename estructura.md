@@ -27,6 +27,11 @@ final es una app móvil propia con el LLM on-device.
   (`desugar_jdk_libs_nio 2.1.5`), que backporta `java.time` y `java.nio.file` a Android.
 - **LLM on-device (app)**: **LiteRT-LM 0.13.1** (`com.google.ai.edge.litertlm:litertlm-android`),
   ejecutando **Gemma-3n E2B** (`.litertlm`); sucesor de MediaPipe LLM Inference (en mantenimiento).
+- **STT on-device (app, Fase 6.4)**: **Vosk para Android** (`com.alphacephei:vosk-android:0.3.45`,
+  AAR con `libvosk.so`), MISMA API `org.vosk.Model`/`Recognizer` que el bot. La captura usa
+  **`AudioRecord`** (PCM mono/16 kHz/s16le directo → sin decodificador). JNA en variante **`@aar`**
+  (`net.java.dev.jna:jna:5.13.0@aar`) por sus libs nativas. El modelo `vosk-model-small-es-0.42`
+  (~40 MB) va **empaquetado en el APK** (`assets/model-es`).
 - **Tests**: **JUnit 5**.
 
 ## 3. Estructura del proyecto
@@ -60,19 +65,27 @@ PassPort/
         ├── TelegramFrontend # recibe (texto/voz), confirma y escribe
         └── Main             # arranque + resolución de auth + STT opcional
 └── app/                          # FRONTEND Fase 6: app Android (Kotlin + Compose)
-    ├── build.gradle              # AGP 8.13 + Kotlin 2.2.20 + Compose BOM; desugaring nio
+    ├── build.gradle              # AGP 8.13 + Kotlin 2.2.20 + Compose BOM; desugaring nio; buildConfig=true (GITHUB_CLIENT_ID + URLs de modelos)
+    ├── local.properties[.example]  # github.clientId + model.{e2b,lite}.{url,sha256,bytes} → BuildConfig; lo real NO se versiona
     └── src/main/
-        ├── AndroidManifest.xml, res/   # tema mínimo (la UI la pinta Compose)
+        ├── AndroidManifest.xml, res/   # tema mínimo; permiso RECORD_AUDIO (notas de voz)
+        ├── assets/model-es/            # modelo Vosk (lo aporta el build vía `fetchVoskModel`; NO versionado; se empaqueta en el APK y se desempaqueta a filesDir en 1er uso)
         └── java/com/passport/app/
             ├── MainActivity.kt   # host único; hoistea el modo de apariencia y monta AppRoot
-            ├── AppPrefs.kt       # config no secreta: client_id, repo, rama, themeMode, onboardingDone
-            ├── auth/  git/  llm/ # token cifrado (Keystore), gateway REST a GitHub, Gemma-3n (LiteRT-LM)
+            ├── AppPrefs.kt       # config no secreta: client_id (cae a BuildConfig), repo, rama, themeMode, onboardingDone
+            ├── auth/             # token cifrado (Keystore), GitHubDeviceAuth + DeviceLoginRunner (bucle Device Flow reusable)
+            ├── git/  llm/        # REST a GitHub (repo + GitHubAccountClient /user/repos); LLM: LiteRtTextGenerator + ModelCatalog/ModelManager (descarga del modelo)
+            ├── intent/           # IntentService (orquesta interpret→apply en IO, reúsa el cableado de Ajustes)
+            ├── history/          # HistoryService (lee commits del repo vía REST, SOLO lectura, para HISTORIAL)
+            ├── onboarding/       # OnboardingService (listar/crear repo + persistir; cierra el welcome)
+            ├── voice/            # STT: MicRecorder (AudioRecord+RMS), VoskAndroidTranscriber, VoiceService
             └── ui/
-                ├── AppRoot.kt, Page.kt   # pager AJUSTES·VOZ·CHAT·MANUAL + overlay de flujo
+                ├── AppRoot.kt, Page.kt   # pager AJUSTES·HISTORIAL·VOZ·CHAT·MANUAL + overlay + welcome (1er arranque)
+                ├── Platform.kt   # copyToClipboard/openBrowser (compartidos AJUSTES↔welcome)
                 ├── ascii/        # vocabulario terminal: Button, TextField, Rule, Sphere, TickCross…
                 ├── theme/        # PassportTheme (mono), Color, Type, ThemeMode (SYSTEM/LIGHT/DARK)
-                ├── state/        # ChatController, FlowController, AmplitudeSource…
-                └── screen/       # settings (AJUSTES), audio (VOZ), chat, manual, flow (overlay)
+                ├── state/        # ChatController, FlowController, DraftIntent + DraftMapping(toIntent/toDraft)…
+                └── screen/       # welcome (BIENVENIDA + paso descarga modelo), model (ModelDownloadPanel reusable), settings (AJUSTES), historial, audio (VOZ), chat, manual, flow
 ```
 
 ## 4. Decisiones clave
@@ -130,22 +143,70 @@ PassPort/
   su bajo consumo y que es **embebible en el JVM sin servidor**. La interfaz `Transcriber` vive en
   el núcleo (recibe PCM 16 kHz, portable); `VoskTranscriber` y la decodificación con **ffmpeg**
   (`AudioDecoder`, lo único platform-specific) viven en el bot. Con un bot de Telegram la
-  transcripción corre en el backend, no en el móvil; el on-device llega en Fase 6 cambiando solo
-  `AudioDecoder`. Su menor precisión se cubre con la confirmación humana + un eco de la
-  transcripción. Audio = fichero no confiable (§8.6): topes de duración/tamaño, `ProcessBuilder`
-  sin shell y borrado tras transcribir.
+  transcripción corre en el backend, no en el móvil. Su menor precisión se cubre con la confirmación
+  humana + un eco de la transcripción. Audio = fichero no confiable (§8.6): topes de duración/tamaño,
+  `ProcessBuilder` sin shell y borrado tras transcribir.
+- **VOZ real on-device (Fase 6.4): hablar → texto → el MISMO pipeline del chat.** La voz no tiene
+  lógica propia: solo produce texto y entra por `FlowController.submitVoice` → `interpret` (igual que
+  el chat). `MicRecorder` captura con **`AudioRecord`** PCM mono/16 kHz/s16le **directo** — así que en
+  Android **NO** hace falta `AudioDecoder`/ffmpeg/MediaCodec (eso era para el OGG de Telegram)— y de
+  ese PCM saca el RMS para la onda. `VoskAndroidTranscriber` cumple el mismo `Transcriber` del núcleo
+  reusando `org.vosk.Model`/`Recognizer` (carga única vía `VoskModelHolder`). El modelo va EN el APK
+  (`assets/model-es`, ~40 MB) y se desempaqueta a `filesDir` en el 1er uso. **No se versiona** (Apache-2.0,
+  URL pública): el build lo **descarga automáticamente** a `assets` si falta, vía el task Gradle
+  `fetchVoskModel` (enganchado a `preBuild`) → un clon limpio/CI compila un APK con voz funcional sin
+  pasos manuales (`vosk.model.url`/`vosk.model.root` en `local.properties` permiten un mirror propio).
+  Seguridad (§8.6):
+  `RECORD_AUDIO` se pide en runtime; audio acotado (tope de duración/bytes), **nunca a disco** y
+  transcripción **100% offline** (sin red, sin salir del dispositivo). **Gotcha clave:** JNA debe ser
+  la variante `@aar` (trae `libjnidispatch.so`); la transitiva de vosk es el JAR de escritorio y peta
+  con `UnsatisfiedLinkError` → se excluye y se fija `jna:5.13.0@aar`.
 - **AJUSTES en estética terminal + welcome previsto (Fase 6)**: el panel AJUSTES
   (`ui/screen/settings/SettingsScreen.kt`) reúne, con los componentes ASCII y monocromos de
   `estetica.md`, tres secciones: **SESIÓN** (login GitHub Device Flow + client_id, token cifrado en
   Keystore), **REPO** (`owner/repo` + rama + probar conexión) y **APARIENCIA** (modo
   claro/oscuro/sistema). El **modo de apariencia** se persiste en `AppPrefs.themeMode` (`ThemeMode`)
   y se hoistea en `MainActivity` → `PassportTheme(darkTheme)` para recomponer al instante (override
-  real sobre el "seguir al sistema" por defecto). El **primer arranque** tendrá un **welcome**
-  (guía para dar de alta repo + sesión) que aún NO se construye: queda **previsto** como seam —
-  el flag `AppPrefs.onboardingDone` (hoy nadie lo lee) lo gateará y se montará en `AppRoot`
-  (`TODO(welcome)`); AJUSTES es la superficie para **editar/modificar después** lo que el welcome
-  configuró. El flujo Material de andamiaje (`LegacySettingsContent.kt`) queda como referencia,
-  superado de facto por `SettingsScreen`.
+  real sobre el "seguir al sistema" por defecto). AJUSTES es la superficie para **editar/modificar
+  después** lo que el welcome configuró por primera vez.
+- **BIENVENIDA (welcome) del primer arranque (Fase 6.x): conexión a GitHub sin fricción.** Se monta
+  `ui/screen/welcome/WelcomeScreen.kt` como capa SUPERIOR de `AppRoot` (sobre pager y overlay),
+  **gateada** por `(sin token O repo en blanco) && !onboardingDone` (evita re-mostrarla a usuarios ya
+  configurados de builds previas). Es una máquina de pasos (`WelcomeStep`): intro → cómo funciona
+  (VOZ/CHAT·MANUAL/HISTORIAL, breve) → conectar GitHub → elegir/crear repo → listo. **Dos fricciones
+  eliminadas para un usuario promedio:** (1) el **client_id** se **embebe** vía
+  `BuildConfig.GITHUB_CLIENT_ID` (leído de `local.properties`, NO versionado; es PÚBLICO — el Device
+  Flow no usa client_secret) y `AppPrefs.clientId` cae a él, así que el welcome solo pide "iniciar
+  sesión"; (2) el **repo** se **elige de una lista** de los repos del usuario (`GitHubAccountClient`
+  → `GET /user/repos`) o se **crea uno privado** (`POST /user/repos`, `auto_init`), con la **rama
+  autodetectada** (`default_branch`) — sin teclear `owner/repo` ni rama. El bucle de login Device
+  Flow se extrae a `auth/DeviceLoginRunner` (reusado por AJUSTES y welcome, sin duplicar). El
+  **token sigue solo cifrado en Keystore** y nunca se muestra; al terminar se persiste repo+rama y
+  `onboardingDone=true`. Tras el repo, un paso final **MODEL** ofrece descargar el modelo de IA.
+- **Modelo de IA descargable en runtime (no en el APK), Fase 6.x.** El `.litertlm` pesa demasiado
+  para empaquetarlo, así que se **descarga tras instalar** (patrón estándar de apps LLM on-device),
+  desde el WELCOME (paso MODEL) y desde AJUSTES (sección MODELO IA), con el mismo
+  `ui/screen/model/ModelDownloadPanel`. `llm/ModelCatalog` define dos modelos —**LITE 1B (~0,5 GB,
+  predeterminado**: ligero y alojable gratis en un Release de GitHub) y **E2B "completo" (~3 GB,
+  mejor calidad**, opción avanzada que requiere hosting en CDN — no cabe en un Release de GitHub,
+  límite 2 GiB/fichero)— con URL+SHA-256+bytes en `BuildConfig` desde `local.properties` (las **URLs
+  las aloja el dev**; el `.litertlm` de Gemma en HF/Kaggle está *gated*, así que no hay descarga
+  anónima → self-host cumpliendo los términos de Gemma). `llm/ModelManager` usa **`DownloadManager`** (sobrevive a 2º plano; notificación del
+  sistema), descarga a un `.part`, **verifica SHA-256** y solo entonces lo instala; solo-WiFi por
+  defecto, comprobación de espacio, y reanuda el seguimiento desde `AppPrefs.pendingDownloadId`.
+  `IntentService.interpret()` resuelve el modelo instalado vía `ModelManager` (error accionable si
+  falta). Si no hay URL configurada, la UI muestra "no disponible" y MANUAL sigue funcionando sin IA.
+- **CHAT y MANUAL reales (Fase 6.3): UI nueva cableada al stack LLM→Intent→repo.** La interpretación
+  y el push viven centralizados en `intent/IntentService`
+  (`interpret` carga Gemma y extrae la intención; `apply` verifica sesión+repo y sube, todo en
+  `Dispatchers.IO`) y la UI lo invoca. **CHAT**: `FlowController.submitChat(texto)` → INTERPRETANDO →
+  Resumen **editable** (los 4 tipos) → al confirmar, `DraftIntent.toIntent` reconstruye la intención
+  desde lo editado y la sube. **MANUAL**: el formulario crea el `DraftIntent` y reusa el mismo
+  `toIntent` + `IntentService.apply` (sin LLM). El puente clave es `state/DraftMapping`
+  (`DraftIntent ↔ Intent`), que **re-parsea las fechas con `SpanishDateResolver`** (formato canónico
+  `dd/MM/yyyy a las HH:MM`, ida y vuelta sin pérdida). Errores (sin modelo / sin sesión / red) caen a
+  una `AppPhase.Error` con mensaje seguro (sin token) y reintento. **VOZ sigue de maqueta** (no sube
+  nada) hasta el STT on-device de la Fase 6.4.
 - **Auth de GitHub por OAuth Device Flow** (no PAT manual): el usuario autoriza con un
   código en el navegador, igual de cómodo que el login de GCM que usa PASS pero **portable
   a Android** (a diferencia de GCM/CLI). El `client_id` es público; el token resultante se
@@ -167,3 +228,11 @@ PassPort/
 - **Despliegue Fase 1**: proceso Java auto-alojado en la máquina del usuario (always-on
   para recibir mensajes).
 - **Requisito**: JDK 17+ instalado para compilar/ejecutar.
+- **Build de release de la app (Fase 6)**: `app/build.gradle` define `buildTypes.release` con
+  **R8** (`minifyEnabled` + `shrinkResources`) y `app/proguard-rules.pro` con keep-rules para las
+  libs que usan reflexión/JNI (Gson en `passport-core`, LiteRT-LM, Vosk, JNA) y `-assumenosideeffects`
+  para `android.util.Log` (ningún log sobrevive al APK público). `debug` usa `applicationIdSuffix`
+  para convivir con release. **Firma**: `signingConfigs.release` lee las credenciales de
+  `keystore.properties` (gitignored) o de variables de entorno; sin ellas, el release cae a la firma
+  debug. Plantilla: `keystore.properties.example`. Para Play se recomienda Play App Signing.
+- **Licencia**: **GPL-3.0** (`LICENSE`). Política de seguridad/divulgación en `SECURITY.md`.

@@ -11,8 +11,13 @@ import com.passport.app.ui.theme.ThemeMode
 class AppPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("passport_config", Context.MODE_PRIVATE)
 
+    /**
+     * `client_id` de la OAuth App. Si el usuario no guardó uno, cae al embebido en el build
+     * ([BuildConfig.GITHUB_CLIENT_ID], leído de `local.properties`; público, no secreto) — así el
+     * welcome no tiene que pedirlo. AJUSTES permite sobreescribirlo (override manual gana).
+     */
     var clientId: String
-        get() = prefs.getString(K_CLIENT_ID, "").orEmpty()
+        get() = prefs.getString(K_CLIENT_ID, "").orEmpty().ifBlank { BuildConfig.GITHUB_CLIENT_ID }
         set(v) { prefs.edit().putString(K_CLIENT_ID, v.trim()).apply() }
 
     /** Formato `owner/repo`. */
@@ -40,11 +45,29 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(K_ONBOARDING, false)
         set(v) { prefs.edit().putBoolean(K_ONBOARDING, v).apply() }
 
+    /** Id del modelo de IA descargado e instalado ([com.passport.app.llm.ModelCatalog]), o null. */
+    var installedModelId: String?
+        get() = prefs.getString(K_MODEL_ID, null)
+        set(v) { prefs.edit().putString(K_MODEL_ID, v).apply() }
+
+    /** Id de DownloadManager de una descarga de modelo en curso (-1 = ninguna). Para reanudar el seguimiento. */
+    var pendingDownloadId: Long
+        get() = prefs.getLong(K_DL_ID, -1L)
+        set(v) { prefs.edit().putLong(K_DL_ID, v).apply() }
+
+    /** Id del modelo que se está descargando (emparejado con [pendingDownloadId]). */
+    var pendingModelId: String?
+        get() = prefs.getString(K_DL_MODEL, null)
+        set(v) { prefs.edit().putString(K_DL_MODEL, v).apply() }
+
     private companion object {
         const val K_CLIENT_ID = "client_id"
         const val K_REPO = "repo"
         const val K_BRANCH = "branch"
         const val K_THEME = "theme_mode"
         const val K_ONBOARDING = "onboarding_done"
+        const val K_MODEL_ID = "installed_model_id"
+        const val K_DL_ID = "pending_download_id"
+        const val K_DL_MODEL = "pending_download_model"
     }
 }

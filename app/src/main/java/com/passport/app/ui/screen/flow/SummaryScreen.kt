@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -27,13 +28,18 @@ import com.passport.app.ui.ascii.AsciiTextField
 import com.passport.app.ui.ascii.AsciiTickCross
 import com.passport.app.ui.state.DraftIntent
 import com.passport.app.ui.state.DraftKind
+import com.passport.app.ui.state.echo
 import com.passport.app.ui.theme.UppercaseLabel
+import com.passport.core.util.SpanishDateResolver
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 /**
- * Resumen editable de la intención + tick/cruz. 7a cubre TAREA; las otras variantes (EVENTO/NOTA con
- * cuerpo/SESIÓN) llegan en 7b. Editar un campo no reanima (el draft es State aparte del discriminante
- * de fase; AnimatedContent usa contentKey por clase).
+ * Resumen editable de la intención (los 4 tipos) + tick/cruz. Cada campo es editable: al confirmar,
+ * [DraftIntent.toIntent] reconstruye la intención desde lo editado (re-parseando las fechas con el
+ * resolutor determinista). Editar un campo no reanima (el draft es State aparte del discriminante de
+ * fase; AnimatedContent usa contentKey por clase).
  */
 @Composable
 fun SummaryScreen(
@@ -43,13 +49,13 @@ fun SummaryScreen(
     onCross: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val today = remember { LocalDate.now(ZoneId.systemDefault()) }
     Column(modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(8.dp))
         UppercaseLabel(kindLabel(draft.kind), color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(6.dp))
         AsciiRule()
         Spacer(Modifier.height(10.dp))
-        // Pista: deja claro que los campos de abajo se pueden tocar y editar.
         Text(
             "toca un campo para editar",
             style = MaterialTheme.typography.labelSmall,
@@ -57,9 +63,34 @@ fun SummaryScreen(
         )
         Spacer(Modifier.height(14.dp))
 
-        FieldRow("TÍTULO", draft.title) { onEdit(draft.copy(title = it)) }
-        FieldRow("ASIGNATURA", draft.subjectName) { onEdit(draft.copy(subjectName = it)) }
-        FieldRow("ENTREGA", draft.dueLocal) { onEdit(draft.copy(dueLocal = it)) }
+        when (draft.kind) {
+            DraftKind.TASK -> {
+                FieldRow("TÍTULO", draft.title) { onEdit(draft.copy(title = it)) }
+                FieldRow("ASIGNATURA", draft.subjectName) { onEdit(draft.copy(subjectName = it)) }
+                FieldRow("ENTREGA", draft.dueLocal, today = today) { onEdit(draft.copy(dueLocal = it)) }
+            }
+            DraftKind.EVENT -> {
+                FieldRow("TÍTULO", draft.title) { onEdit(draft.copy(title = it)) }
+                FieldRow("ASIGNATURA", draft.subjectName) { onEdit(draft.copy(subjectName = it)) }
+                FieldRow("INICIO", draft.startLocal, today = today) { onEdit(draft.copy(startLocal = it)) }
+                FieldRow("FIN", draft.endLocal, today = today) { onEdit(draft.copy(endLocal = it)) }
+            }
+            DraftKind.NOTE -> {
+                FieldRow("TEMA", draft.title) { onEdit(draft.copy(title = it)) }
+                FieldRow("ASIGNATURA", draft.subjectName) { onEdit(draft.copy(subjectName = it)) }
+                FieldRow("APUNTES", draft.body) { onEdit(draft.copy(body = it)) }
+                FieldRow("DUDAS", draft.doubts) { onEdit(draft.copy(doubts = it)) }
+            }
+            DraftKind.SESSION -> {
+                FieldRow("ASIGNATURA", draft.subjectName) { onEdit(draft.copy(subjectName = it)) }
+                FieldRow("TEMA", draft.title) { onEdit(draft.copy(title = it)) }
+                FieldRow("INICIO", draft.startLocal, today = today) { onEdit(draft.copy(startLocal = it)) }
+                FieldRow(
+                    "MINUTOS",
+                    if (draft.plannedMin > 0) draft.plannedMin.toString() else "",
+                ) { onEdit(draft.copy(plannedMin = it.trim().toIntOrNull() ?: 0)) }
+            }
+        }
 
         Spacer(Modifier.height(8.dp))
         ConfidenceBar(draft.confidence)
@@ -79,12 +110,23 @@ private fun kindLabel(k: DraftKind): String = when (k) {
     DraftKind.SESSION -> "SESIÓN"
 }
 
+/** Fila de campo editable; si se pasa [today] (campo de fecha) muestra el eco de la fecha resuelta. */
 @Composable
-private fun FieldRow(label: String, value: String, onChange: (String) -> Unit) {
+private fun FieldRow(label: String, value: String, today: LocalDate? = null, onChange: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         UppercaseLabel(label)
         Spacer(Modifier.height(2.dp))
         AsciiTextField(value = value, onValueChange = onChange, onSend = {}, prompt = "", label = label)
+        if (today != null && value.isNotBlank()) {
+            val resolved = SpanishDateResolver.resolve(value, today)
+            Text(
+                if (resolved.isPresent) "→ " + resolved.get().echo()
+                else "→ fecha no reconocida (ej: 20/06/2026 a las 23:59)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
         Spacer(Modifier.height(4.dp))
         AsciiRule() // subraya el campo → señal de que es editable (metáfora de campo de entrada)
         Spacer(Modifier.height(14.dp))

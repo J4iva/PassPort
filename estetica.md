@@ -82,14 +82,14 @@ Fuente única de la que beben todos los componentes:
 | `" .·:-=+*#%@█"` | **RAMP** — rampa de densidad de tinta (bola, tick/cruz) |
 | `▁▂▃▄▅▆▇█`       | **BLOCKS** — onda de audio, onda "pensando", confianza |
 | `▌`              | **CURSOR** — caret de bloque que parpadea            |
-| `✓` / `✗`        | **TICK / CROSS** — crear / rechazar                  |
+| `✓` / `✗`        | **TICK / CROSS** — crear / rechazar   (No se usa)               |
 | `·`              | **DOT** — pulso, página activa, marcadores           |
 
 ---
 
 ## 6. Componentes (idioma terminal)
 
-- **`AsciiButton`** — `[ label → ]`, accionable, estilo prompt.
+- **`AsciiButton`** — `[ label ]`, accionable, estilo prompt.
 - **`AsciiTextField`** — `> ` + texto + cursor de bloque `▌`. El prompt, placeholder y
   cursor son visuales; el valor es solo el texto del usuario.
 - **`AsciiRule`** — hairline horizontal: la fina línea de separación.
