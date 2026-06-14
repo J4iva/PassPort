@@ -1,9 +1,7 @@
-package com.passport.bot;
+package com.passport.core.intent;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.passport.core.intent.IntentException;
-import com.passport.core.intent.IntentExtractor;
 import com.passport.core.model.EventIntent;
 import com.passport.core.model.Intent;
 import com.passport.core.model.NoteIntent;
@@ -13,46 +11,39 @@ import com.passport.core.model.TaskIntent;
 import com.passport.core.util.SpanishDateResolver;
 import com.passport.core.util.SpanishDateResolver.ResolvedDate;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Extrae la intención con un LLM pequeño (Gemma) servido por Ollama en local.
+ * Convierte texto libre en una {@link Intent} usando un LLM pequeño a través de un
+ * {@link TextGenerator} (Ollama en el bot, Gemma on-device en la app). TODA la lógica —prompt
+ * cerrado, parseo del JSON, resolución determinista de fechas y construcción de la intención—
+ * vive aquí, en el núcleo, y se reutiliza entre plataformas.
  *
- * <p>Seguridad (§8.2): el modelo SOLO devuelve campos de datos en JSON con esquema
- * estricto; jamás rutas, nombres de fichero ni UUID. Aquí parseamos y validamos esa
- * salida; el resto del núcleo construye los ficheros. Si el JSON no cuadra, fallamos
- * y pedimos reformular en vez de inventar.
+ * <p>Seguridad (§8.2): el modelo SOLO devuelve campos de datos en JSON; jamás rutas, nombres de
+ * fichero ni UUID. Aquí se parsea y valida; si el JSON no cuadra, se falla y se pide reformular en
+ * vez de inventar. La salida del LLM se trata como entrada NO confiable.
  */
-public final class OllamaIntentExtractor implements IntentExtractor {
+public final class LlmIntentExtractor implements IntentExtractor {
 
     private static final Locale ES = Locale.forLanguageTag("es-ES");
-
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
-            .build();
     private static final DateTimeFormatter LLM_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
     private static final DateTimeFormatter LLM_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private final String ollamaUrl;
-    private final String model;
+    private final TextGenerator gen;
     private final ZoneId zone;
 
-    public OllamaIntentExtractor(String ollamaUrl, String model, ZoneId zone) {
-        this.ollamaUrl = ollamaUrl.replaceAll("/+$", "");
-        this.model = model;
+    public LlmIntentExtractor(TextGenerator gen, ZoneId zone) {
+        this.gen = gen;
         this.zone = zone;
     }
 
@@ -61,7 +52,7 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         if (userText == null || userText.isBlank()) {
             throw new IntentException("Mensaje vacío");
         }
-        String raw = callOllama(buildPrompt(userText));
+        String raw = gen.generateJson(buildPrompt(userText));
         JsonObject obj = parseModelJson(raw);
         return toIntent(obj, userText);
     }
@@ -69,89 +60,83 @@ public final class OllamaIntentExtractor implements IntentExtractor {
     private String buildPrompt(String userText) {
         LocalDate today = LocalDate.now(zone);
         String weekday = today.getDayOfWeek().getDisplayName(TextStyle.FULL, ES);
-        // Prompt cerrado: clasifica en 1 de 4 tipos y devuelve SOLO un objeto JSON.
+        // Prompt cerrado: clasifica en 1 de 4 tipos y devuelve SOLO un objeto JSON PLANO.
+        // Un modelo pequeño tiende a "rellenar el menú" (devolver los 4 esquemas anidados bajo sus
+        // claves); por eso se insiste en UN solo objeto, se da el esquema como condicional por tipo
+        // y se cierra con un ejemplo one-shot (un 1B imita el ejemplo mejor que sigue las reglas).
         return """
                 Eres un asistente para una app de estudio. Clasifica el mensaje del usuario en UN
-                tipo y devuelve SOLO un objeto JSON, sin texto adicional.
+                solo tipo y devuelve SOLO un objeto JSON plano, sin texto extra ni vallas de código.
 
                 Hoy es %s (%s), zona horaria del usuario: %s.
 
-                Tipos:
+                Elige EXACTAMENTE UNO de estos tipos:
                 - "task": algo que hay que ENTREGAR o HACER para una fecha (deadline, entrega).
                 - "event": algo que OCURRE a una hora (clase, reunión, examen, cita).
                 - "session": una SESIÓN de estudio/pomodoro que se quiere PLANIFICAR (con duración).
-                - "note": CONTENIDO para recordar o estudiar. En notas, elige el modo:
+                - "note": CONTENIDO para recordar o estudiar. Elige el modo:
                     · mode="dictado": el usuario APORTA el contenido; tú solo lo limpias/organizas.
                     · mode="elaborar": el usuario PIDE que TÚ redactes/expliques el tema ("hazme
                       apuntes de…", "explícame X").
 
-                Rellena cada campo con el valor REAL extraído del mensaje (no copies estas
-                descripciones). Usa EXACTAMENTE las claves del esquema del tipo elegido:
-                task:    {"type":"task","title":"...","subject":"... o null","due":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","confidence":0-1}
-                event:   {"type":"event","title":"...","subject":"... o null","start":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","end":"YYYY-MM-DDTHH:MM o null","confidence":0-1}
-                session: {"type":"session","subject":"... o null","topic":"... o null","start":"YYYY-MM-DDTHH:MM","planned_min":entero o null,"confidence":0-1}
-                note:    {"type":"note","mode":"dictado|elaborar","topic":"tema corto","subject":"... o null","confidence":0-1}
+                REGLAS DE SALIDA (obligatorias):
+                - Devuelve UN ÚNICO objeto JSON. Su PRIMER campo debe ser "type".
+                - NO devuelvas varios tipos. NO anides objetos bajo claves "task"/"event"/"session"/"note".
+                - Rellena cada campo con el valor REAL del mensaje (no copies estas descripciones).
+
+                Claves según el "type" que elijas:
+                - type=task → {"type":"task","title":"...","subject":"... o null","due":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","confidence":0-1}
+                - type=event → {"type":"event","title":"...","subject":"... o null","start":"YYYY-MM-DDTHH:MM o YYYY-MM-DD","end":"YYYY-MM-DDTHH:MM o null","confidence":0-1}
+                - type=session → {"type":"session","subject":"... o null","topic":"... o null","start":"YYYY-MM-DDTHH:MM","planned_min":entero o null,"confidence":0-1}
+                - type=note → {"type":"note","mode":"dictado|elaborar","topic":"tema corto","subject":"... o null","confidence":0-1}
+
+                Ejemplo. Mensaje: "examen de química el lunes a las 9"
+                Salida correcta (UN solo objeto, nada más):
+                {"type":"event","title":"Examen de Química","subject":"Química","start":"2025-01-06T09:00","end":null,"confidence":0.9}
 
                 Mensaje del usuario:
                 %s
                 """.formatted(today, weekday, zone, userText.strip());
     }
 
-    /** Llamada de extracción: salida JSON, temperatura baja (estable). */
-    private String callOllama(String prompt) throws IntentException {
-        return callOllama(prompt, true, 0.1);
-    }
-
-    /** Llamada de generación: texto libre (sin JSON), algo más de temperatura. */
-    private String callOllamaText(String prompt) throws IntentException {
-        return callOllama(prompt, false, 0.3);
-    }
-
-    private String callOllama(String prompt, boolean asJson, double temperature) throws IntentException {
-        JsonObject body = new JsonObject();
-        body.addProperty("model", model);
-        body.addProperty("prompt", prompt);
-        body.addProperty("stream", false);
-        if (asJson) {
-            body.addProperty("format", "json");
-        }
-        JsonObject options = new JsonObject();
-        options.addProperty("temperature", temperature);
-        body.add("options", options);
-
-        HttpRequest req = HttpRequest.newBuilder(URI.create(ollamaUrl + "/api/generate"))
-                .timeout(Duration.ofSeconds(60))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-                .build();
-        try {
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() != 200) {
-                throw new IntentException("Ollama respondió " + resp.statusCode());
-            }
-            JsonObject envelope = JsonParser.parseString(resp.body()).getAsJsonObject();
-            if (!envelope.has("response")) {
-                throw new IntentException("Respuesta de Ollama sin campo 'response'");
-            }
-            return envelope.get("response").getAsString();
-        } catch (IntentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IntentException("No se pudo contactar con Ollama en " + ollamaUrl, e);
-        }
-    }
-
     private JsonObject parseModelJson(String modelOutput) throws IntentException {
         try {
-            return JsonParser.parseString(modelOutput.trim()).getAsJsonObject();
+            return JsonParser.parseString(extractJsonObject(modelOutput)).getAsJsonObject();
         } catch (Exception e) {
             throw new IntentException("El modelo no devolvió JSON válido", e);
         }
     }
 
+    /**
+     * Recorta al primer objeto JSON {@code { ... }} del texto. Ollama con {@code format:json}
+     * ya devuelve JSON limpio, pero un modelo on-device puede envolverlo en texto o vallas de
+     * código; nos quedamos con el objeto exterior.
+     */
+    private static String extractJsonObject(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String s = raw.trim();
+        int start = s.indexOf('{');
+        int end = s.lastIndexOf('}');
+        return (start >= 0 && end > start) ? s.substring(start, end + 1) : s;
+    }
+
     private Intent toIntent(JsonObject o, String userText) throws IntentException {
         String type = optString(o, "type");
         if (type == null) {
+            // Red de seguridad: un modelo pequeño a veces ignora "elige UN tipo". Si anidó UN
+            // único objeto con su propio "type" (p. ej. {"task":{...}}), lo desenvolvemos. Si
+            // anidó VARIOS (volcó el menú entero), NO adivinamos —sería inventar (§8.2)— y
+            // fallamos con un mensaje que delata justo ese fallo del modelo.
+            List<JsonObject> nested = typedSubObjects(o);
+            if (nested.size() == 1) {
+                return toIntent(nested.get(0), userText);
+            }
+            if (nested.size() > 1) {
+                throw new IntentException("El modelo no eligió un tipo (devolvió " + nested.size()
+                        + " a la vez); reformula o usa un modelo mayor");
+            }
             throw new IntentException("No pude clasificar el mensaje (falta el tipo)");
         }
         return switch (type.toLowerCase(Locale.ROOT)) {
@@ -161,6 +146,23 @@ public final class OllamaIntentExtractor implements IntentExtractor {
             case "session" -> toSession(o, userText);
             default -> throw new IntentException("No pude clasificar el mensaje (tipo desconocido: " + type + ")");
         };
+    }
+
+    /**
+     * Subobjetos del "menú" ({"task":{...},"event":{...},…}) que un modelo pequeño devuelve a veces
+     * cuando no elige un tipo: los que cuelgan de una clave conocida y traen su propio "type".
+     */
+    private static List<JsonObject> typedSubObjects(JsonObject o) {
+        List<JsonObject> out = new ArrayList<>();
+        for (String key : new String[]{"task", "event", "session", "note"}) {
+            if (o.has(key) && o.get(key).isJsonObject()) {
+                JsonObject sub = o.getAsJsonObject(key);
+                if (optString(sub, "type") != null) {
+                    out.add(sub);
+                }
+            }
+        }
+        return out;
     }
 
     private TaskIntent toTask(JsonObject o, String userText) throws IntentException {
@@ -180,10 +182,10 @@ public final class OllamaIntentExtractor implements IntentExtractor {
     }
 
     /**
-     * Una nota se construye en DOS pasos: la 1ª llamada (JSON) ya clasificó tema/asignatura/
-     * modo; aquí una 2ª llamada genera el CUERPO como texto plano (un LLM redacta mejor texto
-     * libre que metiendo Markdown largo dentro de un campo JSON, donde un modelo pequeño copia
-     * la descripción o rompe el escape).
+     * Una nota se construye en DOS pasos: la 1ª llamada (JSON) ya clasificó tema/asignatura/modo;
+     * aquí una 2ª llamada genera el CUERPO como texto plano (un LLM redacta mejor texto libre que
+     * metiendo Markdown largo dentro de un campo JSON, donde un modelo pequeño copia la descripción
+     * o rompe el escape).
      */
     private NoteIntent toNote(JsonObject o, String userText) throws IntentException {
         String topic = optString(o, "topic");
@@ -196,11 +198,11 @@ public final class OllamaIntentExtractor implements IntentExtractor {
         String body;
         String doubts = null;
         if (mode == NoteMode.ELABORATED) {
-            String[] parts = splitDoubts(callOllamaText(elaboratePrompt(topic.strip(), subject)));
+            String[] parts = splitDoubts(gen.generateText(elaboratePrompt(topic.strip(), subject)));
             body = parts[0];
             doubts = parts[1];
         } else {
-            body = callOllamaText(dictatedPrompt(userText)).strip();
+            body = gen.generateText(dictatedPrompt(userText)).strip();
         }
         if (body == null || body.isBlank()) {
             throw new IntentException("No pude generar el contenido de la nota; prueba a reformular");
@@ -274,10 +276,10 @@ public final class OllamaIntentExtractor implements IntentExtractor {
     }
 
     /**
-     * Combina la fecha del resolutor determinista (PRIORITARIA, arregla el bug de fechas del
-     * LLM) con la del LLM: usa la fecha del resolutor y, para la hora, la del resolutor si la
-     * trae, si no la del LLM, si no ninguna (día completo). Si el resolutor no detecta nada,
-     * cae a la fecha del LLM. Si ninguno da fecha, devuelve null (→ repregunta humana).
+     * Combina la fecha del resolutor determinista (PRIORITARIA, arregla el bug de fechas del LLM)
+     * con la del LLM: usa la fecha del resolutor y, para la hora, la del resolutor si la trae, si
+     * no la del LLM, si no ninguna (día completo). Si el resolutor no detecta nada, cae a la del
+     * LLM. Si ninguno da fecha, devuelve null (→ repregunta humana).
      */
     private Anchor combineDate(String userText, Parsed llm) {
         Optional<ResolvedDate> det = SpanishDateResolver.resolve(userText, LocalDate.now(zone));

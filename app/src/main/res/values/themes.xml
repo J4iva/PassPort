@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Tema mínimo: la UI la pinta Compose; el tema de ventana solo necesita NoActionBar.
-         Usamos un tema de plataforma para no depender de Material Components (XML). -->
-    <style name="Theme.PassPort" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Tema mínimo: la UI la pinta Compose. Fondo negro (no Light) para que el arranque en frío
+         no haga flash blanco antes de que entre Compose; barras de sistema transparentes para
+         edge-to-edge. El esquema de color real (monocromo claro/oscuro) lo aplica PassportTheme. -->
+    <style name="Theme.PassPort" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>

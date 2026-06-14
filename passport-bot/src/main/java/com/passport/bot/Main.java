@@ -4,6 +4,7 @@ import com.passport.bot.auth.DpapiTokenStore;
 import com.passport.bot.auth.GitHubAuthenticator;
 import com.passport.bot.auth.GitHubDeviceAuth;
 import com.passport.core.intent.IntentExtractor;
+import com.passport.core.intent.LlmIntentExtractor;
 import com.passport.core.repo.GitGateway;
 import com.passport.core.stt.Transcriber;
 import org.telegram.telegrambots.longpolling.TelegramBotsLongPollingApplication;
@@ -26,8 +27,8 @@ public final class Main {
 
         String githubToken = resolveGithubToken(cfg);
 
-        IntentExtractor extractor =
-                new OllamaIntentExtractor(cfg.ollamaUrl, cfg.ollamaModel, cfg.userZone);
+        IntentExtractor extractor = new LlmIntentExtractor(
+                new OllamaTextGenerator(cfg.ollamaUrl, cfg.ollamaModel), cfg.userZone);
         GitGateway git = new JGitGateway(cfg, githubToken);
         Transcriber transcriber = buildTranscriber(cfg);
         TelegramFrontend bot = new TelegramFrontend(cfg, extractor, git, transcriber);

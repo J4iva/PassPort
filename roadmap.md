@@ -106,6 +106,27 @@ Sub-roadmap (cada incremento, verificable en el móvil):
 - **6.4 — Voz on-device**: `AudioRecord` (PCM 16 kHz) → `Transcriber` con vosk-android.
 - **6.5 — Pulido**: ajustes (repo, client_id, zona horaria), gestión de modelos, onboarding, errores.
 
+## ❓ Decisiones a revisitar (cuando la app esté funcional, no antes)
+- **¿Es Gemma-3 1B (on-device vía MediaPipe) el mejor LLM para PassPort?** Funciona —clasifica los
+  4 tipos y redacta notas reusando `LlmIntentExtractor` del núcleo— pero es un modelo **muy
+  pequeño** y se nota: hubo que endurecer el prompt (objeto JSON **plano** + ejemplo one-shot) y
+  añadir una **red de seguridad** en el parser para que no "volcara el menú" de tipos
+  (`{"task":{…},"event":{…},…}`), y aun así **destroza el campo de fecha** (copia el placeholder del
+  esquema; lo tapa `SpanishDateResolver`). Plan acordado: **primero terminar la app** (6.3–6.5) con
+  este modelo y **después comparar LLMs** on-device sobre el caso de uso COMPLETO de toda la app y
+  elegir el mejor equilibrio calidad/tamaño/latencia/RAM.
+  - Candidatos a medir: **Gemma-3 4B**, **gemma2:2b** (el del bot), **Phi-3.5-mini**,
+    **Qwen2.5-1.5B/3B**, **Llama-3.2-1B/3B** (los que tengan `.task` para MediaPipe LLM Inference).
+  - Métricas: % de clasificación correcta, validez del JSON **sin** la red de seguridad, calidad de
+    la redacción de notas, latencia de carga y de generación, RAM y tamaño del `.task` (descarga).
+
 ## Backlog (sin orden fijo)
 - **Edición/borrado** de elementos (tombstones, §5.5).
 - **Multi-usuario** (auth por `chat_id`) si se abre a más gente.
+- **Apartado HISTORIAL (app) — EN ESPERA.** Panel que listará lo ya creado (tareas · eventos ·
+  notas · sesiones) leyéndolo del repo (hoy VOZ/CHAT no guardan historial). Ya existe la pantalla
+  marcador `ui/screen/historial/HistorialScreen.kt` (estática, "EN ESPERA"); **sin cablear** al
+  pager para no chocar con el trabajo de animaciones en `AppRoot.kt`. Para activarlo: (1) añadir
+  `HISTORIAL` a `ui/Page.kt`, (2) rama `Page.HISTORIAL -> HistorialScreen()` en el `when` del
+  `HorizontalPager` de `AppRoot.kt`, (3) su etiqueta en `labels` de `PagerHint`. Falta decidir su
+  posición en el pager.

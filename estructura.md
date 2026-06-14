@@ -62,8 +62,15 @@ PassPort/
     └── src/main/
         ├── AndroidManifest.xml, res/   # tema mínimo (la UI la pinta Compose)
         └── java/com/passport/app/
-            ├── MainActivity.kt        # UI Compose (6.0: prueba de reuso del core)
-            └── InMemoryGitGateway.kt  # GitGateway de prueba (escribe en cacheDir, sin remoto)
+            ├── MainActivity.kt   # host único; hoistea el modo de apariencia y monta AppRoot
+            ├── AppPrefs.kt       # config no secreta: client_id, repo, rama, themeMode, onboardingDone
+            ├── auth/  git/  llm/ # token cifrado (Keystore), gateway REST a GitHub, Gemma (MediaPipe)
+            └── ui/
+                ├── AppRoot.kt, Page.kt   # pager AJUSTES·VOZ·CHAT·MANUAL + overlay de flujo
+                ├── ascii/        # vocabulario terminal: Button, TextField, Rule, Sphere, TickCross…
+                ├── theme/        # PassportTheme (mono), Color, Type, ThemeMode (SYSTEM/LIGHT/DARK)
+                ├── state/        # ChatController, FlowController, AmplitudeSource…
+                └── screen/       # settings (AJUSTES), audio (VOZ), chat, manual, flow (overlay)
 ```
 
 ## 4. Decisiones clave
@@ -99,6 +106,12 @@ PassPort/
   confirmación humana es la red de seguridad.
 - **Gemma vía Ollama en Fase 1**: forma más simple de correr un LLM local en Java sin
   bindings nativos. Open source y local = privacidad.
+- **LLM on-device (Fase 6): Gemma-3 1B `.task` vía MediaPipe LLM Inference — PROVISIONAL.**
+  Cumple (clasifica los 4 tipos y redacta notas) reusando `LlmIntentExtractor` del núcleo, pero por
+  ser tan pequeño exige prompt endurecido (JSON plano + ejemplo one-shot) y una red de seguridad en
+  el parser, y sigue fallando en fechas (lo tapa `SpanishDateResolver`). **Si es el mejor modelo
+  para todo el caso de uso está sin decidir**: se comparará con otros LLMs *después* de tener la app
+  funcional — ver "Decisiones a revisitar" en `roadmap.md`.
 - **STT con Vosk (no Whisper), Fase 5**: el frontend acepta notas de voz; el audio se transcribe
   en el backend con Vosk (Kaldi) y el texto entra en el pipeline existente. Se eligió Vosk por su
   **API oficial de Java y de Android** (el MISMO motor se reutiliza on-device en la app, Fase 6),
@@ -109,6 +122,18 @@ PassPort/
   `AudioDecoder`. Su menor precisión se cubre con la confirmación humana + un eco de la
   transcripción. Audio = fichero no confiable (§8.6): topes de duración/tamaño, `ProcessBuilder`
   sin shell y borrado tras transcribir.
+- **AJUSTES en estética terminal + welcome previsto (Fase 6)**: el panel AJUSTES
+  (`ui/screen/settings/SettingsScreen.kt`) reúne, con los componentes ASCII y monocromos de
+  `estetica.md`, tres secciones: **SESIÓN** (login GitHub Device Flow + client_id, token cifrado en
+  Keystore), **REPO** (`owner/repo` + rama + probar conexión) y **APARIENCIA** (modo
+  claro/oscuro/sistema). El **modo de apariencia** se persiste en `AppPrefs.themeMode` (`ThemeMode`)
+  y se hoistea en `MainActivity` → `PassportTheme(darkTheme)` para recomponer al instante (override
+  real sobre el "seguir al sistema" por defecto). El **primer arranque** tendrá un **welcome**
+  (guía para dar de alta repo + sesión) que aún NO se construye: queda **previsto** como seam —
+  el flag `AppPrefs.onboardingDone` (hoy nadie lo lee) lo gateará y se montará en `AppRoot`
+  (`TODO(welcome)`); AJUSTES es la superficie para **editar/modificar después** lo que el welcome
+  configuró. El flujo Material de andamiaje (`LegacySettingsContent.kt`) queda como referencia,
+  superado de facto por `SettingsScreen`.
 - **Auth de GitHub por OAuth Device Flow** (no PAT manual): el usuario autoriza con un
   código en el navegador, igual de cómodo que el login de GCM que usa PASS pero **portable
   a Android** (a diferencia de GCM/CLI). El `client_id` es público; el token resultante se
