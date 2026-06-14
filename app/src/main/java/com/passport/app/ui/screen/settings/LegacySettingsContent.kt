@@ -33,7 +33,7 @@ import com.passport.app.auth.AndroidKeystoreTokenStore
 import com.passport.app.auth.GitHubDeviceAuth
 import com.passport.app.git.AndroidRestGateway
 import com.passport.app.git.GitHubRestClient
-import com.passport.app.llm.MediaPipeTextGenerator
+import com.passport.app.llm.LiteRtTextGenerator
 import com.passport.core.intent.LlmIntentExtractor
 import com.passport.core.model.TaskIntent
 import com.passport.core.service.PassportService
@@ -254,7 +254,7 @@ fun LegacySettingsContent() {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
                             val modelFile = java.io.File(
-                                context.getExternalFilesDir(null), "gemma3-1b-it-int4.task"
+                                context.getExternalFilesDir(null), "gemma-3n-E2B-it-int4.litertlm"
                             )
                             require(modelFile.exists()) { "Falta el modelo en " + modelFile.absolutePath }
                             val token = tokenStore.load() ?: error("No hay token; inicia sesión.")
@@ -262,7 +262,7 @@ fun LegacySettingsContent() {
                             require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
                                 "El repo debe ser owner/repo"
                             }
-                            val gen = MediaPipeTextGenerator(context.applicationContext, modelFile.absolutePath)
+                            val gen = LiteRtTextGenerator(context.applicationContext, modelFile.absolutePath)
                             val extractor = LlmIntentExtractor(gen, ZoneId.systemDefault())
                             val intent = extractor.extract(nlText.trim())
                             val worktree = context.filesDir.toPath().resolve("worktree")

@@ -25,6 +25,8 @@ final es una app móvil propia con el LLM on-device.
   Material 3). **AGP 8.13.0** + **Gradle 8.13**, compileSdk 36 / minSdk 26. Reutiliza
   `passport-core` (Java) **tal cual** vía **core library desugaring** variante nio
   (`desugar_jdk_libs_nio 2.1.5`), que backporta `java.time` y `java.nio.file` a Android.
+- **LLM on-device (app)**: **LiteRT-LM 0.13.1** (`com.google.ai.edge.litertlm:litertlm-android`),
+  ejecutando **Gemma-3n E2B** (`.litertlm`); sucesor de MediaPipe LLM Inference (en mantenimiento).
 - **Tests**: **JUnit 5**.
 
 ## 3. Estructura del proyecto
@@ -64,7 +66,7 @@ PassPort/
         └── java/com/passport/app/
             ├── MainActivity.kt   # host único; hoistea el modo de apariencia y monta AppRoot
             ├── AppPrefs.kt       # config no secreta: client_id, repo, rama, themeMode, onboardingDone
-            ├── auth/  git/  llm/ # token cifrado (Keystore), gateway REST a GitHub, Gemma (MediaPipe)
+            ├── auth/  git/  llm/ # token cifrado (Keystore), gateway REST a GitHub, Gemma-3n (LiteRT-LM)
             └── ui/
                 ├── AppRoot.kt, Page.kt   # pager AJUSTES·VOZ·CHAT·MANUAL + overlay de flujo
                 ├── ascii/        # vocabulario terminal: Button, TextField, Rule, Sphere, TickCross…
@@ -79,7 +81,7 @@ PassPort/
   PASS, funciona asíncrono y reutiliza el importador ya endurecido de PASS.
 - **Núcleo portable separado del frontend**: el bot de Telegram es el escalón 1; la app
   Android (Fase 6) reusa `passport-core` **tal cual** y solo cambia las costuras: `IntentExtractor`
-  (Gemma on-device vía MediaPipe), `Transcriber` (vosk-android), `GitGateway` (JGit en el móvil) y
+  (Gemma-3n on-device vía LiteRT-LM), `Transcriber` (vosk-android), `GitGateway` (JGit en el móvil) y
   el almacén de token (Android Keystore). Por eso se eligió **Java** (lo usa el autor y es el
   lenguaje de Android) en vez de C++ (mal encaje para bots/UI Android). **Verificado en 6.0**: el
   core corre on-device sin cambios — `record`/`sealed`/`java.time`/`java.nio.file` funcionan vía
@@ -106,12 +108,16 @@ PassPort/
   confirmación humana es la red de seguridad.
 - **Gemma vía Ollama en Fase 1**: forma más simple de correr un LLM local en Java sin
   bindings nativos. Open source y local = privacidad.
-- **LLM on-device (Fase 6): Gemma-3 1B `.task` vía MediaPipe LLM Inference — PROVISIONAL.**
-  Cumple (clasifica los 4 tipos y redacta notas) reusando `LlmIntentExtractor` del núcleo, pero por
-  ser tan pequeño exige prompt endurecido (JSON plano + ejemplo one-shot) y una red de seguridad en
-  el parser, y sigue fallando en fechas (lo tapa `SpanishDateResolver`). **Si es el mejor modelo
-  para todo el caso de uso está sin decidir**: se comparará con otros LLMs *después* de tener la app
-  funcional — ver "Decisiones a revisitar" en `roadmap.md`.
+- **LLM on-device (Fase 6): Gemma-3n E2B `.litertlm` vía LiteRT-LM.** Se migró desde el provisional
+  Gemma-3 1B sobre MediaPipe LLM Inference por dos motivos: (1) MediaPipe `tasks-genai` pasó a **modo
+  mantenimiento** y Google traslada features/optimización a **LiteRT-LM** (sucesor directo); (2) el 1B
+  era demasiado pequeño (prosa de notas floja). **Gemma-3n E2B** (efectivo ~2B, pensado para móvil)
+  mejora la calidad sin salirse de la RAM de gama media. La costura `TextGenerator`
+  (`LiteRtTextGenerator` + `EngineHolder`, carga única del `Engine`) aísla el cambio: `LlmIntentExtractor`
+  del núcleo se reutiliza **sin tocar**. Trade-off: el `.litertlm` pesa ~3 GB (vs ~555 MB del 1B), más
+  descarga/almacenamiento → el 1B queda como perfil "lite" opcional para gama baja. **Pendiente (Fase
+  B)**: pasar la clasificación a **constrained decoding** (JSON Schema vía tool-calling de LiteRT-LM)
+  para garantizar JSON válido y **eliminar la red de seguridad del parser** — ver `roadmap.md`.
 - **STT con Vosk (no Whisper), Fase 5**: el frontend acepta notas de voz; el audio se transcribe
   en el backend con Vosk (Kaldi) y el texto entra en el pipeline existente. Se eligió Vosk por su
   **API oficial de Java y de Android** (el MISMO motor se reutiliza on-device en la app, Fase 6),

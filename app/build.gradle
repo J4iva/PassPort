@@ -48,9 +48,10 @@ dependencies {
     // HTTP para el Device Flow de GitHub y la Git Data API (java.net.http no existe en Android).
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
-    // LLM on-device: MediaPipe LLM Inference (Gemma). El modelo .task se carga en runtime
-    // desde el almacenamiento (no va en el APK por tamaño).
-    implementation 'com.google.mediapipe:tasks-genai:0.10.27'
+    // LLM on-device: LiteRT-LM (sucesor de MediaPipe LLM Inference, que pasó a modo
+    // mantenimiento). Ejecuta Gemma-3n E2B; el modelo .litertlm se carga en runtime desde el
+    // almacenamiento (no va en el APK por tamaño, ~3 GB). Versión anclada (no latest.release).
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.13.1'
 
     // Compose vía BOM (no se fijan versiones manuales de las libs de compose).
     def composeBom = platform('androidx.compose:compose-bom:2026.03.01')

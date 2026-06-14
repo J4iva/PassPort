@@ -73,8 +73,9 @@ móvil. El core es portable vía **desugaring** (D8/R8 para `record`/`sealed`/pa
 `desugar_jdk_libs` variante **nio** para `java.time` + `java.nio.file`). Solo se reescriben las
 **costuras**: git, NLU, STT, token/auth y la UI+orquestación (hoy en `TelegramFrontend`).
 
-**Decisiones fijadas**: UI en **Kotlin + Compose**; **Gemma on-device con MediaPipe** desde el
-principio; git con la **GitHub REST API** (Git Data API: `blob→tree→commit→ref`) — **JGit NO es
+**Decisiones fijadas**: UI en **Kotlin + Compose**; **Gemma-3n on-device con LiteRT-LM** (se empezó
+con MediaPipe LLM Inference y se migró al pasar éste a modo mantenimiento); git con la **GitHub REST
+API** (Git Data API: `blob→tree→commit→ref`) — **JGit NO es
 viable en Android** (usa `java.lang.management`, ausente, no cubierto por desugaring), así que se
 reusa `RepoWriter` sobre un workTree en `filesDir` y el gateway hace el commit vía REST; token en
 **Android Keystore directo (AES/GCM)** (EncryptedSharedPreferences está deprecado en 2026);
@@ -100,25 +101,39 @@ Sub-roadmap (cada incremento, verificable en el móvil):
   - Modo contingencia (token/OAuth/red): token solo en Keystore, nunca en logs/repo; scope `repo`
     (amplio) — para producción, fine-grained PAT/scope mínimo. Botón "Probar conexión" (GET) de
     diagnóstico.
-- **6.2 — LLM on-device**: `MediaPipeIntentExtractor` (refactor de la lógica prompt/parse a core) +
-  provisión del modelo Gemma; texto → intención on-device → confirmar → push.
+- **6.2 — LLM on-device**: costura `LiteRtTextGenerator` (LiteRT-LM, carga única del `Engine`) sobre
+  el `LlmIntentExtractor` ya en el core + provisión del modelo Gemma-3n E2B; texto → intención
+  on-device → confirmar → push. **Migrado de MediaPipe a LiteRT-LM + Gemma-3n E2B** (ver abajo).
 - **6.3 — UI/orquestación**: portar el flujo de `TelegramFrontend` a `ViewModel` + pantallas Compose.
 - **6.4 — Voz on-device**: `AudioRecord` (PCM 16 kHz) → `Transcriber` con vosk-android.
 - **6.5 — Pulido**: ajustes (repo, client_id, zona horaria), gestión de modelos, onboarding, errores.
 
-## ❓ Decisiones a revisitar (cuando la app esté funcional, no antes)
-- **¿Es Gemma-3 1B (on-device vía MediaPipe) el mejor LLM para PassPort?** Funciona —clasifica los
-  4 tipos y redacta notas reusando `LlmIntentExtractor` del núcleo— pero es un modelo **muy
-  pequeño** y se nota: hubo que endurecer el prompt (objeto JSON **plano** + ejemplo one-shot) y
-  añadir una **red de seguridad** en el parser para que no "volcara el menú" de tipos
-  (`{"task":{…},"event":{…},…}`), y aun así **destroza el campo de fecha** (copia el placeholder del
-  esquema; lo tapa `SpanishDateResolver`). Plan acordado: **primero terminar la app** (6.3–6.5) con
-  este modelo y **después comparar LLMs** on-device sobre el caso de uso COMPLETO de toda la app y
-  elegir el mejor equilibrio calidad/tamaño/latencia/RAM.
-  - Candidatos a medir: **Gemma-3 4B**, **gemma2:2b** (el del bot), **Phi-3.5-mini**,
-    **Qwen2.5-1.5B/3B**, **Llama-3.2-1B/3B** (los que tengan `.task` para MediaPipe LLM Inference).
-  - Métricas: % de clasificación correcta, validez del JSON **sin** la red de seguridad, calidad de
-    la redacción de notas, latencia de carga y de generación, RAM y tamaño del `.task` (descarga).
+## 🔄 LLM on-device — migración a LiteRT-LM + Gemma-3n E2B
+Tras analizar si Gemma-3 1B/MediaPipe era el mejor encaje (lo era una decisión provisional), se decidió
+migrar. Dos motivos: (1) MediaPipe `tasks-genai` está en **modo mantenimiento**, con Google empujando
+**LiteRT-LM** como sucesor; (2) el 1B se quedaba corto en prosa de notas. **Gemma-3n E2B** (efectivo
+~2B, diseñado para móvil) mejora la calidad sin salir de la RAM de gama media.
+- **Fase A ✅ implementada (pendiente de verificar on-device)**: swap de runtime y modelo sin tocar el
+  pipeline. `litertlm-android:0.13.1` reemplaza a `mediapipe:tasks-genai`; `LiteRtTextGenerator` +
+  `EngineHolder` (carga única del `Engine`, `cacheDir` para acelerar cargas) reemplazan a
+  `MediaPipeTextGenerator`; modelo `gemma-3n-E2B-it.litertlm`. `TextGenerator`/`LlmIntentExtractor`
+  del core **sin cambios**. Trade-off: el `.litertlm` pesa ~3 GB (vs ~555 MB del 1B) → el 1B queda
+  como perfil "lite" opcional (gama baja / poco almacenamiento), seleccionable en 6.5.
+  - **Verificar on-device** (gama media real): los 4 tipos; medir latencia de carga, de clasificación
+    y de **redacción de nota** (la que vigila el objetivo <3 min) y RAM. Comparar 1B vs E2B.
+- **Fase B ⏳ pendiente**: **constrained decoding** para la clasificación. LiteRT-LM lo expone en
+  Kotlin vía **tool/function calling** (`ConversationConfig.tools` + `automaticToolCalling` +
+  `enableConstrainedDecoding`) con JSON Schema; el `responseFormat` por mensaje suelto aún no está en
+  Kotlin. Forzaría JSON válido por construcción → permite **eliminar la red de seguridad** del parser
+  (`typedSubObjects`/`extractJsonObject` en `LlmIntentExtractor`). Requiere extender la costura
+  `TextGenerator` para pasar el esquema (el bot Ollama lo ignora o lo usa con su `format`).
+  - Verificar: validez del JSON **sin** la red de seguridad + % de clasificación correcta. Si pasa,
+    borrar el parche del parser.
+- **Comparación empírica abierta** (cuando la app esté funcional, 6.3–6.5): si E2B no convenciera,
+  candidatos `.litertlm`/LiteRT a medir — **Gemma-3 4B / Gemma-4 E4B** (mejor calidad, riesgo de RAM
+  en gama media), **Qwen2.5-3B** (mejor calidad/parámetro <4B), **Phi-4-mini**. Métricas: %
+  clasificación, validez JSON sin red de seguridad, calidad de notas, latencia de carga/generación,
+  RAM y tamaño del `.litertlm` (descarga).
 
 ## Backlog (sin orden fijo)
 - **Edición/borrado** de elementos (tombstones, §5.5).
