@@ -116,19 +116,25 @@ migrar. Dos motivos: (1) MediaPipe `tasks-genai` está en **modo mantenimiento**
 - **Fase A ✅ implementada (pendiente de verificar on-device)**: swap de runtime y modelo sin tocar el
   pipeline. `litertlm-android:0.13.1` reemplaza a `mediapipe:tasks-genai`; `LiteRtTextGenerator` +
   `EngineHolder` (carga única del `Engine`, `cacheDir` para acelerar cargas) reemplazan a
-  `MediaPipeTextGenerator`; modelo `gemma-3n-E2B-it.litertlm`. `TextGenerator`/`LlmIntentExtractor`
+  `MediaPipeTextGenerator`; modelo `gemma-3n-E2B-it-int4.litertlm`. `TextGenerator`/`LlmIntentExtractor`
   del core **sin cambios**. Trade-off: el `.litertlm` pesa ~3 GB (vs ~555 MB del 1B) → el 1B queda
   como perfil "lite" opcional (gama baja / poco almacenamiento), seleccionable en 6.5.
   - **Verificar on-device** (gama media real): los 4 tipos; medir latencia de carga, de clasificación
     y de **redacción de nota** (la que vigila el objetivo <3 min) y RAM. Comparar 1B vs E2B.
-- **Fase B ⏳ pendiente**: **constrained decoding** para la clasificación. LiteRT-LM lo expone en
-  Kotlin vía **tool/function calling** (`ConversationConfig.tools` + `automaticToolCalling` +
-  `enableConstrainedDecoding`) con JSON Schema; el `responseFormat` por mensaje suelto aún no está en
-  Kotlin. Forzaría JSON válido por construcción → permite **eliminar la red de seguridad** del parser
-  (`typedSubObjects`/`extractJsonObject` en `LlmIntentExtractor`). Requiere extender la costura
-  `TextGenerator` para pasar el esquema (el bot Ollama lo ignora o lo usa con su `format`).
-  - Verificar: validez del JSON **sin** la red de seguridad + % de clasificación correcta. Si pasa,
-    borrar el parche del parser.
+- **Fase B ✅ implementada (aditiva; pendiente verificación on-device)**: **constrained decoding** para
+  la clasificación, expuesto en Kotlin vía **tool/function calling**. Se extendió la costura
+  `TextGenerator` con `generateJson(prompt, jsonSchema)` (default = delega en el de 1 arg, así el bot
+  Ollama no cambia); `LlmIntentExtractor` aporta el `CLASSIFICATION_SCHEMA` (JSON Schema permisivo:
+  objeto plano + `type` enum requerido). `LiteRtTextGenerator` lo envuelve en un `OpenApiTool`
+  (`tool(...)`) y **captura los argumentos** que el modelo pasa al tool: el runtime los fuerza al
+  esquema → JSON válido **por construcción** (mata el "vuelca el menú" sin depender del prompt).
+  - **Decisión deliberada: NO se borra aún la red de seguridad del parser** (`typedSubObjects`/
+    `extractJsonObject`). Queda como **fallback**: si Gemma-3n E2B no emite la llamada al tool (no es
+    FunctionGemma), se cae a su texto libre y el parser lo maneja como antes. Borrarla queda
+    condicionado a verificar on-device que el tool-call dispara de forma fiable.
+  - Verificar: que E2B emite el tool-call; validez del JSON; % de clasificación correcta; coste de
+    latencia del bucle de tool-calling. Si el constrained decoding es fiable, **entonces** quitar el
+    parche del parser.
 - **Comparación empírica abierta** (cuando la app esté funcional, 6.3–6.5): si E2B no convenciera,
   candidatos `.litertlm`/LiteRT a medir — **Gemma-3 4B / Gemma-4 E4B** (mejor calidad, riesgo de RAM
   en gama media), **Qwen2.5-3B** (mejor calidad/parámetro <4B), **Phi-4-mini**. Métricas: %

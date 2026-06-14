@@ -39,6 +39,33 @@ public final class LlmIntentExtractor implements IntentExtractor {
     private static final DateTimeFormatter LLM_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
     private static final DateTimeFormatter LLM_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
+    /**
+     * JSON Schema de la clasificación. Cuando el {@link TextGenerator} soporta constrained decoding
+     * (Gemma-3n on-device vía LiteRT-LM), fuerza la salida a UN objeto plano con un {@code type}
+     * válido —matando el "vuelca el menú" por construcción— sin depender de que el modelo pequeño
+     * obedezca el prompt. Es permisivo a propósito (campos por tipo opcionales): la validación fina
+     * por tipo la sigue haciendo {@code toIntent}, y la red de seguridad del parser queda como
+     * fallback para implementaciones que ignoran el esquema (p. ej. Ollama).
+     */
+    private static final String CLASSIFICATION_SCHEMA = """
+            {
+              "type": "object",
+              "properties": {
+                "type": {"type": "string", "enum": ["task", "event", "session", "note"]},
+                "title": {"type": "string"},
+                "subject": {"type": "string"},
+                "due": {"type": "string"},
+                "start": {"type": "string"},
+                "end": {"type": "string"},
+                "topic": {"type": "string"},
+                "mode": {"type": "string", "enum": ["dictado", "elaborar"]},
+                "planned_min": {"type": "integer"},
+                "confidence": {"type": "number"}
+              },
+              "required": ["type"]
+            }
+            """;
+
     private final TextGenerator gen;
     private final ZoneId zone;
 
@@ -52,7 +79,7 @@ public final class LlmIntentExtractor implements IntentExtractor {
         if (userText == null || userText.isBlank()) {
             throw new IntentException("Mensaje vacío");
         }
-        String raw = gen.generateJson(buildPrompt(userText));
+        String raw = gen.generateJson(buildPrompt(userText), CLASSIFICATION_SCHEMA);
         JsonObject obj = parseModelJson(raw);
         return toIntent(obj, userText);
     }

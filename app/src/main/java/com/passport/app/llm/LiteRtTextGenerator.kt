@@ -5,9 +5,12 @@ import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.tool
 import com.passport.core.intent.IntentException
 import com.passport.core.intent.TextGenerator
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * [TextGenerator] sobre **Gemma-3n on-device** con **LiteRT-LM**, el sucesor de MediaPipe LLM
@@ -33,6 +36,43 @@ class LiteRtTextGenerator(
     override fun generateJson(prompt: String): String = generate(prompt, temperature = 0.2)
 
     override fun generateText(prompt: String): String = generate(prompt, temperature = 0.4)
+
+    /**
+     * Variante con **constrained decoding** para la clasificación (Fase B). Define un tool cuyo
+     * esquema es el [jsonSchema] del núcleo y captura los argumentos que el modelo le pasa: el
+     * runtime de LiteRT-LM fuerza esos argumentos al esquema, así que el JSON es válido **por
+     * construcción** (mata el "vuelca el menú" sin depender de que el 1B/2B obedezca el prompt). Si
+     * el modelo no llega a emitir la llamada al tool (Gemma-3n no es FunctionGemma, puede no hacerlo
+     * siempre), se cae a su texto libre y la **red de seguridad del parser** del núcleo lo maneja
+     * como hasta ahora. Bloqueante → invocar desde un hilo de IO.
+     */
+    override fun generateJson(prompt: String, jsonSchema: String): String {
+        val engine = EngineHolder.engine(context, modelPath, backend)
+        val captured = AtomicReference<String>()
+        val intentTool = object : OpenApiTool {
+            override fun getToolDescriptionJsonString(): String =
+                """{"name":"registrar_intencion","description":"Registra la intención clasificada del mensaje del usuario.","parameters":$jsonSchema}"""
+
+            override fun execute(paramsJsonString: String): String {
+                captured.compareAndSet(null, paramsJsonString) // nos quedamos con la 1ª llamada
+                return "ok"
+            }
+        }
+        val config = ConversationConfig(
+            tools = listOf(tool(intentTool)),
+            samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.2, seed = 0),
+        )
+        return try {
+            val text = engine.createConversation(config).use { conversation ->
+                conversation.sendMessage(prompt).toString()
+            }
+            val out = (captured.get() ?: text).trim()
+            android.util.Log.i("PassPortGemma", "json constrained (${out.length} chars): " + out.take(900))
+            out
+        } catch (e: Exception) {
+            throw IntentException("Fallo de Gemma on-device (constrained): " + e.message, e)
+        }
+    }
 
     private fun generate(prompt: String, temperature: Double): String {
         val engine = EngineHolder.engine(context, modelPath, backend)

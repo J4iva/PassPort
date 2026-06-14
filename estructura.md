@@ -113,11 +113,17 @@ PassPort/
   mantenimiento** y Google traslada features/optimización a **LiteRT-LM** (sucesor directo); (2) el 1B
   era demasiado pequeño (prosa de notas floja). **Gemma-3n E2B** (efectivo ~2B, pensado para móvil)
   mejora la calidad sin salirse de la RAM de gama media. La costura `TextGenerator`
-  (`LiteRtTextGenerator` + `EngineHolder`, carga única del `Engine`) aísla el cambio: `LlmIntentExtractor`
-  del núcleo se reutiliza **sin tocar**. Trade-off: el `.litertlm` pesa ~3 GB (vs ~555 MB del 1B), más
-  descarga/almacenamiento → el 1B queda como perfil "lite" opcional para gama baja. **Pendiente (Fase
-  B)**: pasar la clasificación a **constrained decoding** (JSON Schema vía tool-calling de LiteRT-LM)
-  para garantizar JSON válido y **eliminar la red de seguridad del parser** — ver `roadmap.md`.
+  (`LiteRtTextGenerator` + `EngineHolder`, carga única del `Engine`) aísla el runtime. Trade-off: el
+  `.litertlm` pesa ~3 GB (vs ~555 MB del 1B), más descarga/almacenamiento → el 1B queda como perfil
+  "lite" opcional para gama baja.
+- **Clasificación con constrained decoding (Fase B).** La salida JSON se fuerza a un esquema vía
+  **tool-calling** de LiteRT-LM (lo único expuesto en Kotlin; no hay `responseFormat` suelto):
+  `TextGenerator` gana `generateJson(prompt, jsonSchema)` (default delega en el de 1 arg → el bot
+  Ollama no cambia); `LlmIntentExtractor` aporta el `CLASSIFICATION_SCHEMA` y `LiteRtTextGenerator` lo
+  envuelve en un `OpenApiTool`, capturando los argumentos que el modelo pasa al tool (válidos **por
+  construcción** → mata el "vuelca el menú"). La **red de seguridad del parser se mantiene** como
+  fallback (Gemma-3n no es FunctionGemma; si no emite el tool-call, se cae a su texto libre);
+  eliminarla queda condicionado a verificar on-device que el tool-call dispara de forma fiable.
 - **STT con Vosk (no Whisper), Fase 5**: el frontend acepta notas de voz; el audio se transcribe
   en el backend con Vosk (Kaldi) y el texto entra en el pipeline existente. Se eligió Vosk por su
   **API oficial de Java y de Android** (el MISMO motor se reutiliza on-device en la app, Fase 6),
