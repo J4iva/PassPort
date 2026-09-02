@@ -1,12 +1,29 @@
 # PassPort
 
 Convierte lenguaje natural (texto o **voz**) en **tareas**, **eventos**, **sesiones de estudio** y
-**notas de clase** de [PASS](../Pass), sincronizadas a través de un repo de GitHub. Toda la
-interpretación con IA ocurre **on-device**: el contenido no sale de tu dispositivo.
+**notas de clase** para PASS —la agenda académica de la que PassPort es el compañero móvil—,
+sincronizadas a través de un repo de GitHub. Toda la interpretación con IA ocurre **on-device**:
+el contenido no sale de tu dispositivo.
 
 El producto principal es una **app Android** (Compose, estética terminal) con un LLM pequeño
-(**Gemma-3n** vía LiteRT-LM) y **STT** (Vosk) corriendo localmente. El **bot de Telegram** es un
-frontend opcional self-hosted del mismo núcleo.
+(**Gemma-3n E2B** vía LiteRT-LM) y **STT** (Vosk) corriendo localmente. El **bot de Telegram** es
+un frontend opcional self-hosted del mismo núcleo.
+
+**Stack:** Kotlin 2.2 · Jetpack Compose (Material 3) · núcleo Java 17 sin dependencias de Android ·
+LiteRT-LM + Gemma-3n E2B · Vosk · GitHub Git Data API · GPL-3.0.
+
+<!-- ==========================================================================
+     CAPTURAS — PENDIENTES (Jaime).
+     Deja los ficheros en docs/img/ (ver docs/img/README.md para qué grabar) y
+     borra la apertura de comentario de arriba y el cierre de abajo.
+
+![Flujo completo: voz -> transcripcion -> propuesta -> tarea creada](docs/img/voz-a-tarea.gif)
+
+| Chat | Confirmacion | Modelos |
+|---|---|---|
+| ![Chat](docs/img/chat.png) | ![Resumen](docs/img/resumen.png) | ![Modelos](docs/img/modelos.png) |
+
+     ========================================================================== -->
 
 > Arquitectura completa y decisiones de diseño: [`estructura.md`](estructura.md).
 > Contrato del formato del repo de sync (fuente de verdad): `passport-integration.md`.
@@ -19,6 +36,38 @@ frontend opcional self-hosted del mismo núcleo.
 - **`passport-core/`** — núcleo en Java (sin Android): modelo de datos, router de intención,
   resolutor de fechas determinista, validación y escritura al repo. Lo reutilizan app y bot.
 - **`passport-bot/`** — bot de Telegram (self-hosted) que usa Ollama como backend de IA. Opcional.
+
+El núcleo es **Java 17 puro** (`record`s y jerarquías `sealed`, sin Android ni Telegram en el
+classpath), así que las mismas clases que interpretan una frase en el móvil corren **sin cambios**
+en el bot de escritorio: solo se inyecta un backend de IA distinto (LiteRT-LM on-device en la app,
+Ollama en el bot) detrás de la misma interfaz `TextGenerator`.
+
+## Cómo funciona (y por qué el LLM no puede hacer daño)
+
+```
+voz ──Vosk (offline)──> texto ──┐
+                                ├──> Gemma-3n E2B (on-device, LiteRT-LM)
+texto escrito ──────────────────┘        │  tool-calling = constrained decoding
+                                         ▼
+                              JSON de intención (solo DATOS)
+                                         │
+                     passport-core: parseo + validación + fechas
+                                         ▼
+                    el CÓDIGO construye rutas, UUID y ficheros
+                                         │
+                          confirmación explícita del usuario
+                                         ▼
+                     commit + push (GitHub Git Data API) → PASS
+```
+
+La decisión de diseño que sostiene todo lo demás: **el LLM se trata como una entrada no
+confiable**. Emite únicamente campos de datos en un JSON de intención —nunca rutas, nombres de
+fichero ni identificadores— y esa salida se restringe con **tool-calling** (*constrained decoding*),
+así que no puede salirse del esquema. Después, `passport-core` la parsea y la valida; si el JSON no
+cuadra, falla y pide reformular en vez de inventar. Las rutas del repo, los UUID y el contenido
+final los construye el código determinista, y las fechas en español (*"el martes que viene a las
+nueve"*) las resuelve un `SpanishDateResolver` sin IA de por medio. Nada se escribe sin que el
+usuario confirme antes lo que va a subirse.
 
 ## Requisitos
 
@@ -35,9 +84,18 @@ frontend opcional self-hosted del mismo núcleo.
 
 ```bash
 ./gradlew :passport-core:test     # tests del núcleo (JUnit 5)
+./gradlew :passport-bot:test      # tests del bot
 ./gradlew :app:assembleDebug      # APK de debug
 ./gradlew :app:assembleRelease    # APK/AAB de release (R8 + firma; ver "Firma")
 ```
+
+También se abre tal cual en **Android Studio** (*Open* sobre la raíz del repo): el proyecto Gradle
+es multi-módulo y el módulo ejecutable es `:app`.
+
+Los tests (**12 clases**, JUnit 5) cubren la parte determinista y crítica: los `record`s del modelo
+y sus invariantes, los cuatro *writers* (tarea/evento/nota/sesión) contra un `FakeGitGateway`, la
+validación y el resolutor de fechas en español. La lógica probada es la que decide **qué se escribe
+en tu repo**; la salida del LLM entra en esos tests como dato de entrada, no como fuente de verdad.
 
 > **Modelos de IA.** El build **descarga automáticamente** el modelo de voz Vosk (~40 MB,
 > Apache-2.0) a `app/src/main/assets/model-es` si falta (task `fetchVoskModel`), así que un clon
@@ -85,11 +143,18 @@ terminal. Hoja de ruta y detalle de fases en `roadmap.md` y [`estructura.md`](es
 
 ## Seguridad
 
-Revisión de seguridad/estructura multi-agente en [`INFORME-REVISION.md`](INFORME-REVISION.md)
-(bloqueantes críticos y altos cerrados). Política de divulgación responsable en
-[`SECURITY.md`](SECURITY.md). Resumen de postura: token cifrado (AES-256/GCM, clave no exportable
-del Keystore), `allowBackup=false`, TLS en todas las llamadas, dependencias ancladas, contenido de
-usuario procesado 100% on-device.
+El proyecto pasó una **revisión de seguridad y estructura multi-agente** documentada al completo en
+[`INFORME-REVISION.md`](INFORME-REVISION.md): 103 hallazgos brutos → **50 confirmados** tras
+verificación adversarial uno a uno, con **0 falsos positivos** (2 críticos, 5 altos, 10 medios,
+23 bajos, 10 informativos). Los **2 críticos y los 5 altos están cerrados**, cada uno con su arreglo
+descrito en el informe —entre ellos un *path traversal* al materializar el árbol remoto, el logging
+de contenido del usuario, una *race* de generación en el flujo y una fuga del micrófono al rotar—.
+El resto del catálogo (medios/bajos/info) sigue abierto y listado ahí mismo, sin maquillar.
+
+Política de divulgación responsable en [`SECURITY.md`](SECURITY.md). Resumen de postura: token
+cifrado (AES-256/GCM, clave no exportable del Keystore), `allowBackup=false`, TLS en todas las
+llamadas, dependencias ancladas, secretos fuera de git, contenido de usuario procesado 100%
+on-device.
 
 ## Licencia
 
